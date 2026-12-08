@@ -6,6 +6,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import router
 from app.config import RuntimeCacheSettings, Settings, get_settings
@@ -92,6 +93,13 @@ def create_app(
         version=cfg.app_version,
         description="Production-minded semantic caching backend for LLM applications.",
         lifespan=lifespan,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cfg.cors_origins,
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
     app.state.settings = cfg
     app.state.runtime_settings = runtime_settings

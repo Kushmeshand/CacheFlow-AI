@@ -319,3 +319,15 @@ def test_stats_and_settings_endpoints(
     settings = client.get("/api/cache/settings").json()
     assert settings["similarity_threshold"] == 0.85
     assert settings["ttl_seconds"] == 3600
+
+
+def test_cors_allows_frontend_origin(client: TestClient) -> None:
+    resp = client.options(
+        "/api/query",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.headers.get("access-control-allow-origin") == "http://localhost:5173"

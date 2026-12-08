@@ -93,43 +93,70 @@ CacheFlow_AI/
 ├── .gitignore
 ├── docker-compose.yml
 ├── README.md
-└── backend/
-    ├── Dockerfile
-    ├── pyproject.toml
-    ├── requirements.txt
-    ├── requirements-dev.txt
-    ├── app/
-    │   ├── __init__.py
-    │   ├── config.py
-    │   ├── main.py
-    │   ├── api/
-    │   │   ├── __init__.py
-    │   │   ├── dependencies.py
-    │   │   └── routes.py
-    │   ├── models/
-    │   │   ├── __init__.py
-    │   │   └── cache.py
-    │   ├── schemas/
-    │   │   ├── __init__.py
-    │   │   └── cache.py
-    │   ├── services/
-    │   │   ├── __init__.py
-    │   │   ├── analytics_service.py
-    │   │   ├── cache_service.py
-    │   │   ├── embedding_service.py
-    │   │   ├── exceptions.py
-    │   │   ├── faiss_service.py
-    │   │   ├── gemini_service.py
-    │   │   └── redis_service.py
-    │   └── utils/
-    │       ├── __init__.py
-    │       └── text.py
-    └── tests/
-        ├── __init__.py
-        ├── conftest.py
-        ├── test_api_errors_and_concurrency.py
-        ├── test_gemini_integration.py
-        └── test_semantic_cache.py
+├── backend/
+│   ├── Dockerfile
+│   ├── pyproject.toml
+│   ├── requirements.txt
+│   ├── requirements-dev.txt
+│   ├── app/
+│   │   ├── __init__.py
+│   │   ├── config.py
+│   │   ├── main.py
+│   │   ├── api/
+│   │   │   ├── __init__.py
+│   │   │   ├── dependencies.py
+│   │   │   └── routes.py
+│   │   ├── models/
+│   │   │   ├── __init__.py
+│   │   │   └── cache.py
+│   │   ├── schemas/
+│   │   │   ├── __init__.py
+│   │   │   └── cache.py
+│   │   ├── services/
+│   │   │   ├── __init__.py
+│   │   │   ├── analytics_service.py
+│   │   │   ├── cache_service.py
+│   │   │   ├── embedding_service.py
+│   │   │   ├── exceptions.py
+│   │   │   ├── faiss_service.py
+│   │   │   ├── gemini_service.py
+│   │   │   └── redis_service.py
+│   │   └── utils/
+│   │       ├── __init__.py
+│   │       └── text.py
+│   └── tests/
+│       ├── __init__.py
+│       ├── conftest.py
+│       ├── test_api_errors_and_concurrency.py
+│       ├── test_gemini_integration.py
+│       └── test_semantic_cache.py
+└── frontend/
+    ├── .env.example
+    ├── eslint.config.js
+    ├── index.html
+    ├── package.json
+    ├── tsconfig.json
+    ├── vite.config.ts
+    └── src/
+        ├── App.tsx
+        ├── index.css
+        ├── main.tsx
+        ├── api/
+        │   └── client.ts
+        ├── components/
+        │   ├── Layout.tsx
+        │   └── ui/
+        ├── pages/
+        │   ├── AnalyticsPage.tsx
+        │   ├── CacheEntriesPage.tsx
+        │   ├── OverviewPage.tsx
+        │   ├── QueryPlaygroundPage.tsx
+        │   └── SettingsPage.tsx
+        ├── test/
+        │   ├── dashboard.test.tsx
+        │   └── setup.ts
+        └── types/
+            └── api.ts
 ```
 
 ---
@@ -186,7 +213,7 @@ python -m venv .venv
 pip install -r backend/requirements-dev.txt
 ```
 
-### Run the FastAPI Backend
+### Run the FastAPI Backend (Terminal 1)
 
 ```bash
 cd backend
@@ -194,6 +221,38 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 Interactive OpenAPI documentation is available at `http://localhost:8000/docs`.
+
+---
+
+## 7. Frontend Dashboard Setup (React + Vite)
+
+### Prerequisites
+- Node.js 20+ and npm
+
+### Frontend Environment Variables
+
+Copy `frontend/.env.example` to `frontend/.env`:
+
+```env
+VITE_API_BASE_URL=http://localhost:8000
+```
+
+### Install & Run Frontend (Terminal 2)
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+The dashboard will be available at `http://localhost:5173` and connects to the backend at `http://localhost:8000`.
+
+### Frontend Pages
+- **Overview (`/`)**: Measured vs. estimated KPI cards, HIT vs. MISS distribution chart, HIT vs. MISS latency comparison, and backend connection status.
+- **Query Playground (`/playground`)**: Interactive query testing against `POST /api/query` showing live HIT/MISS badges, similarity score, matched cached query, latency, LLM model, and estimated tokens saved.
+- **Cache Entries (`/entries`)**: Paginated Redis entry inspection, namespace filtering, individual entry deletion, and cache clear with confirmation.
+- **Analytics (`/analytics`)**: Aggregate metrics and Recharts visualizations with explicit separation between measured and estimated fields (and transparent handling when historical time-series data is not exposed).
+- **Settings (`/settings`)**: Runtime updates to similarity threshold and cache TTL via `PUT /api/cache/settings`, plus read-only model/namespace metadata.
 
 ---
 
@@ -292,6 +351,15 @@ GEMINI_API_KEY=your_real_key pytest -m integration
 ```bash
 cd backend
 ruff check app tests
+```
+
+### Frontend Tests, Lint & Production Build
+
+```bash
+cd frontend
+npm test
+npm run lint
+npm run build
 ```
 
 ---

@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     redis_key_prefix: str = Field(default="cacheflow", min_length=1)
     default_namespace: str = Field(default="default", min_length=1)
 
+    # CORS for local frontend integration
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
+    )
+
 
 class RuntimeCacheSettings:
     """Thread-safe container for runtime-configurable cache settings."""
