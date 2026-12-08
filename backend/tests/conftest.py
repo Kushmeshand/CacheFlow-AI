@@ -10,6 +10,8 @@ from typing import Any
 import fakeredis
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
+
 from app.config import Settings
 from app.main import create_app
 from app.models.cache import GeminiResult
@@ -19,7 +21,6 @@ from app.services.exceptions import GeminiServiceError
 from app.services.faiss_service import FaissService
 from app.services.gemini_service import GeminiService
 from app.services.redis_service import RedisService
-from fastapi.testclient import TestClient
 
 _STOPWORDS = {
     "what",

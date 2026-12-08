@@ -8,8 +8,9 @@ from __future__ import annotations
 import os
 
 import pytest
-from app.services.gemini_service import GeminiService
 from dotenv import dotenv_values
+
+from app.services.gemini_service import GeminiService
 
 _ENV_VALUES = dotenv_values(".env") if os.path.exists(".env") else {}
 _ENV_VALUES_PARENT = dotenv_values("../.env") if os.path.exists("../.env") else {}

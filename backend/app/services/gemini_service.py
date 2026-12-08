@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import random
 import time
 from typing import Any
 
@@ -26,7 +27,7 @@ class GeminiService:
         default_model: str = "gemini-3.5-flash-lite",
         timeout_seconds: float = 30.0,
         max_retries: int = 2,
-        retry_backoff_seconds: float = 0.5,
+        retry_backoff_seconds: float = 1.0,
         client: Any | None = None,
     ) -> None:
         self._api_key = (api_key or "").strip()
@@ -113,7 +114,15 @@ class GeminiService:
             return "timeout", 504, f"Gemini upstream deadline exceeded: {api_msg}"
 
         if isinstance(code, int) and code >= 500:
-            return "upstream_unavailable", 502, f"Gemini upstream service error ({code}): {api_msg}"
+            http_status = 503 if code == 503 else 502
+            return (
+                "upstream_unavailable",
+                http_status,
+                (
+                    f"Gemini upstream service is temporarily unavailable ({code}). "
+                    f"{api_msg} Please retry shortly."
+                ),
+            )
 
         return "api_error", 502, f"Gemini API request failed: {api_msg}"
 
@@ -167,7 +176,10 @@ class GeminiService:
                 )
                 if should_retry:
                     if self.retry_backoff_seconds > 0:
-                        time.sleep(self.retry_backoff_seconds * (2**attempt))
+                        delay = self.retry_backoff_seconds * (2**attempt) + random.uniform(
+                            0.0, 0.25
+                        )
+                        time.sleep(delay)
                     continue
                 raise last_error from exc
         else:

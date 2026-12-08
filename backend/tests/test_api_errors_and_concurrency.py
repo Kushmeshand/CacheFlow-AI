@@ -6,6 +6,9 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import httpx
+from fastapi.testclient import TestClient
+from redis.exceptions import ConnectionError as RedisConnectionError
+
 from app.config import Settings
 from app.main import create_app
 from app.services.analytics_service import AnalyticsService
@@ -13,9 +16,6 @@ from app.services.exceptions import GeminiServiceError
 from app.services.faiss_service import FaissService
 from app.services.gemini_service import GeminiService
 from app.services.redis_service import RedisService
-from fastapi.testclient import TestClient
-from redis.exceptions import ConnectionError as RedisConnectionError
-
 from tests.conftest import DeterministicEmbeddingService, MockGeminiService
 
 
@@ -202,3 +202,51 @@ def test_gemini_error_classification_redaction_and_retry() -> None:
     except GeminiServiceError as exc:
         assert exc.category == "timeout"
         assert exc.http_status == 504
+
+
+def test_gemini_503_retries_bounded_and_does_not_corrupt_cache(
+    test_settings: Settings,
+    embedding_service: DeterministicEmbeddingService,
+    faiss_service: FaissService,
+    redis_service: RedisService,
+    analytics_service: AnalyticsService,
+) -> None:
+    class Always503Models:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def generate_content(self, **_kwargs):
+            self.calls += 1
+            err = RuntimeError("This model is currently experiencing high demand for SECRET_503.")
+            err.code = 503
+            err.status = "UNAVAILABLE"
+            raise err
+
+    models_stub = Always503Models()
+    gemini_svc = GeminiService(
+        api_key="SECRET_503",
+        default_model="gemini-3.5-flash-lite",
+        max_retries=2,
+        retry_backoff_seconds=0.0,
+        client=SimpleNamespace(models=models_stub),
+    )
+    app = create_app(
+        settings=test_settings,
+        embedding_service=embedding_service,
+        faiss_service=faiss_service,
+        redis_service=redis_service,
+        gemini_service=gemini_svc,
+        analytics_service=analytics_service,
+        warmup_embeddings=False,
+    )
+
+    with TestClient(app) as test_client:
+        resp = test_client.post("/api/query", json={"query": "What is machine learning?"})
+        assert resp.status_code == 503
+        detail = resp.json()["detail"]
+        assert "upstream_unavailable" in detail
+        assert "temporarily unavailable (503)" in detail
+        assert "SECRET_503" not in detail
+        assert models_stub.calls == 3  # 1 initial attempt + 2 bounded retries
+        assert redis_service.count_entries() == 0
+        assert faiss_service.size == 0

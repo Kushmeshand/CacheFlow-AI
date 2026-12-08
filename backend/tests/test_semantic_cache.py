@@ -5,13 +5,13 @@ from __future__ import annotations
 import time
 
 import fakeredis
+from fastapi.testclient import TestClient
+
 from app.config import Settings
 from app.main import create_app
 from app.services.analytics_service import AnalyticsService
 from app.services.faiss_service import FaissService
 from app.services.redis_service import RedisService
-from fastapi.testclient import TestClient
-
 from tests.conftest import DeterministicEmbeddingService, MockGeminiService
 
 

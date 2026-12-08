@@ -12,6 +12,8 @@ import uuid
 
 import pytest
 import redis
+from dotenv import dotenv_values
+
 from app.config import RuntimeCacheSettings, Settings
 from app.models.cache import CacheEntry
 from app.services.analytics_service import AnalyticsService
@@ -21,7 +23,6 @@ from app.services.exceptions import RedisServiceError
 from app.services.faiss_service import FaissService
 from app.services.gemini_service import GeminiService
 from app.services.redis_service import RedisService
-from dotenv import dotenv_values
 
 _ENV_VALUES = dotenv_values(".env") if os.path.exists(".env") else {}
 _ENV_VALUES_PARENT = dotenv_values("../.env") if os.path.exists("../.env") else {}
