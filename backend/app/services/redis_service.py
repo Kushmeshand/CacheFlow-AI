@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 import redis
 from redis.exceptions import RedisError
@@ -12,10 +13,15 @@ from app.models.cache import CacheEntry
 from app.services.exceptions import RedisServiceError
 
 logger = logging.getLogger(__name__)
+_REDIS_URL_CRED_RE = re.compile(r"(rediss?://[^:@/\s]*:)([^@/\s]+)(@)")
+
+
+def _redact_redis_credentials(text: str) -> str:
+    return _REDIS_URL_CRED_RE.sub(r"\1[REDACTED]\3", text)
 
 
 class RedisService:
-    """Manages cache entries and TTL lifecycle in Redis."""
+    """Manages cache entries and TTL lifecycle in Redis (local or Upstash TLS)."""
 
     def __init__(
         self,
@@ -33,8 +39,16 @@ class RedisService:
                 decode_responses=True,
                 socket_connect_timeout=5.0,
                 socket_timeout=5.0,
+                health_check_interval=30,
+                retry_on_timeout=True,
+                socket_keepalive=True,
             )
         )
+
+    @property
+    def is_tls(self) -> bool:
+        """Return True when configured with a rediss:// TLS connection URL."""
+        return self.redis_url.strip().lower().startswith("rediss://")
 
     def _entry_key(self, entry_id: str) -> str:
         return f"{self.key_prefix}:entry:{entry_id}"
@@ -47,7 +61,9 @@ class RedisService:
         try:
             return bool(self._client.ping())
         except RedisError as exc:
-            raise RedisServiceError(f"Redis ping failed: {exc}") from exc
+            raise RedisServiceError(
+                f"Redis ping failed: {_redact_redis_credentials(str(exc))}"
+            ) from exc
 
     def save_entry(self, entry: CacheEntry) -> None:
         """Persist a CacheEntry JSON payload in Redis with configured TTL."""

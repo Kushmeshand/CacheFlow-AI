@@ -11,8 +11,21 @@ import type {
   QueryResponse,
 } from '../types/api';
 
-export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL?.trim() || 'http://localhost:8000';
+export function resolveApiBaseUrl(
+  rawUrl: string | undefined,
+  isProd: boolean,
+): string {
+  const cleaned = rawUrl?.trim().replace(/\/+$/, '') ?? '';
+  if (cleaned) {
+    return cleaned;
+  }
+  return isProd ? '' : 'http://localhost:8000';
+}
+
+export const API_BASE_URL = resolveApiBaseUrl(
+  import.meta.env.VITE_API_BASE_URL,
+  import.meta.env.PROD,
+);
 
 export class ApiClientError extends Error {
   status: number | null;
@@ -86,8 +99,19 @@ export const httpClient: AxiosInstance = axios.create({
   },
 });
 
+function assertApiConfigured(): void {
+  if (!API_BASE_URL) {
+    throw new ApiClientError(
+      'VITE_API_BASE_URL is not configured. Set it to your deployed Render backend URL in Vercel Environment Variables.',
+      null,
+      false,
+    );
+  }
+}
+
 export const cacheFlowApi = {
   async getHealth(): Promise<HealthResponse> {
+    assertApiConfigured();
     try {
       const response = await httpClient.get<HealthResponse>('/health', {
         validateStatus: (status) => status === 200 || status === 503,
@@ -106,6 +130,7 @@ export const cacheFlowApi = {
   },
 
   async runQuery(payload: QueryRequest): Promise<QueryResponse> {
+    assertApiConfigured();
     try {
       const response = await httpClient.post<QueryResponse>('/api/query', payload);
       return response.data;
@@ -115,6 +140,7 @@ export const cacheFlowApi = {
   },
 
   async getCacheStats(): Promise<CacheStatsResponse> {
+    assertApiConfigured();
     try {
       const response = await httpClient.get<CacheStatsResponse>('/api/cache/stats');
       return response.data;
@@ -128,6 +154,7 @@ export const cacheFlowApi = {
     limit?: number;
     offset?: number;
   }): Promise<CacheEntriesResponse> {
+    assertApiConfigured();
     try {
       const cleanParams: Record<string, string | number> = {};
       if (params?.namespace?.trim()) {
@@ -149,6 +176,7 @@ export const cacheFlowApi = {
   },
 
   async deleteCacheEntry(entryId: string): Promise<DeleteEntryResponse> {
+    assertApiConfigured();
     try {
       const response = await httpClient.delete<DeleteEntryResponse>(
         `/api/cache/entries/${encodeURIComponent(entryId)}`,
@@ -160,6 +188,7 @@ export const cacheFlowApi = {
   },
 
   async clearCache(): Promise<ClearCacheResponse> {
+    assertApiConfigured();
     try {
       const response = await httpClient.delete<ClearCacheResponse>('/api/cache/clear');
       return response.data;
@@ -169,6 +198,7 @@ export const cacheFlowApi = {
   },
 
   async getCacheSettings(): Promise<CacheSettingsResponse> {
+    assertApiConfigured();
     try {
       const response = await httpClient.get<CacheSettingsResponse>('/api/cache/settings');
       return response.data;
@@ -180,6 +210,7 @@ export const cacheFlowApi = {
   async updateCacheSettings(
     payload: CacheSettingsUpdateRequest,
   ): Promise<CacheSettingsResponse> {
+    assertApiConfigured();
     try {
       const response = await httpClient.put<CacheSettingsResponse>('/api/cache/settings', payload);
       return response.data;

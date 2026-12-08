@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App';
-import { cacheFlowApi } from '../api/client';
+import { cacheFlowApi, resolveApiBaseUrl } from '../api/client';
 import type {
   CacheEntriesResponse,
   CacheSettingsResponse,
@@ -307,5 +307,14 @@ describe('CacheFlow AI Dashboard', () => {
     expect(
       await screen.findByText(/cache settings updated and active/i),
     ).toBeInTheDocument();
+  });
+
+  it('resolves API base URL without localhost fallback in production', () => {
+    expect(resolveApiBaseUrl(undefined, true)).toBe('');
+    expect(resolveApiBaseUrl('  ', true)).toBe('');
+    expect(resolveApiBaseUrl('https://cacheflow-api.onrender.com/', true)).toBe(
+      'https://cacheflow-api.onrender.com',
+    );
+    expect(resolveApiBaseUrl(undefined, false)).toBe('http://localhost:8000');
   });
 });

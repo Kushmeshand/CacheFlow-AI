@@ -331,3 +331,51 @@ def test_cors_allows_frontend_origin(client: TestClient) -> None:
     )
     assert resp.status_code == 200
     assert resp.headers.get("access-control-allow-origin") == "http://localhost:5173"
+
+
+def test_production_cors_settings_exclude_localhost_and_parse_csv() -> None:
+    prod_default = Settings(app_env="production")
+    assert prod_default.effective_cors_origins == []
+
+    prod_csv = Settings(
+        app_env="production",
+        cors_origins="https://cacheflow-ai.vercel.app/, https://preview.vercel.app",  # type: ignore[arg-type]
+    )
+    assert prod_csv.effective_cors_origins == [
+        "https://cacheflow-ai.vercel.app",
+        "https://preview.vercel.app",
+    ]
+
+    prod_frontend_url = Settings(
+        app_env="production",
+        frontend_url="https://cacheflow-ai.vercel.app/",
+    )
+    assert prod_frontend_url.effective_cors_origins == ["https://cacheflow-ai.vercel.app"]
+
+    dev_default = Settings(app_env="development")
+    assert "http://localhost:5173" in dev_default.effective_cors_origins
+
+
+def test_redis_tls_detection_and_credential_redaction() -> None:
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    from app.services.exceptions import RedisServiceError
+
+    class FailingTlsStub:
+        def ping(self) -> bool:
+            raise RedisConnectionError(
+                "Error connecting to rediss://default:super_secret_token@upstash.io:6379"
+            )
+
+    svc = RedisService(
+        redis_url="rediss://default:super_secret_token@upstash.io:6379",
+        client=FailingTlsStub(),  # type: ignore[arg-type]
+    )
+    assert svc.is_tls is True
+
+    try:
+        svc.ping()
+        raise AssertionError("Expected RedisServiceError")
+    except RedisServiceError as exc:
+        assert "super_secret_token" not in str(exc)
+        assert "[REDACTED]" in str(exc)

@@ -89,6 +89,13 @@ def create_app(
             )
         yield
 
+    cors_origins = cfg.effective_cors_origins
+    if cfg.is_production and not cors_origins:
+        logger.warning(
+            "Production mode active with no CORS_ORIGINS or FRONTEND_URL configured; "
+            "cross-origin browser requests will be blocked."
+        )
+
     app = FastAPI(
         title=cfg.app_name,
         version=cfg.app_version,
@@ -97,7 +104,7 @@ def create_app(
     )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=cfg.cors_origins,
+        allow_origins=cors_origins,
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],

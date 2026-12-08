@@ -2,11 +2,31 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from functools import lru_cache
+from typing import Annotated
 
-from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+_DEV_DEFAULT_CORS_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+
+def _parse_cors_origins(value: str | list[str]) -> list[str]:
+    if isinstance(value, list):
+        return [str(item).strip().rstrip("/") for item in value if str(item).strip()]
+    raw = value.strip()
+    if not raw:
+        return []
+    if raw.startswith("["):
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return [str(item).strip().rstrip("/") for item in parsed if str(item).strip()]
+    return [part.strip().rstrip("/") for part in raw.split(",") if part.strip()]
 
 
 class Settings(BaseSettings):
@@ -34,16 +54,41 @@ class Settings(BaseSettings):
     similarity_threshold: float = Field(default=0.85, ge=0.0, le=1.0)
     faiss_search_top_k: int = Field(default=20, ge=1, le=200)
 
-    # Redis & Cache TTL
+    # Redis & Cache TTL (supports redis:// and Upstash rediss:// TLS URLs)
     redis_url: str = Field(default="redis://localhost:6379/0")
     cache_ttl_seconds: int = Field(default=3600, ge=1)
     redis_key_prefix: str = Field(default="cacheflow", min_length=1)
     default_namespace: str = Field(default="default", min_length=1)
 
-    # CORS for local frontend integration
-    cors_origins: list[str] = Field(
-        default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
-    )
+    # CORS for frontend integration (accepts JSON array or comma-separated URLs)
+    frontend_url: str | None = Field(default=None)
+    cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def validate_cors_origins(cls, value: str | list[str] | None) -> list[str]:
+        if value is None:
+            return []
+        return _parse_cors_origins(value)
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.strip().lower() == "production"
+
+    @property
+    def effective_cors_origins(self) -> list[str]:
+        """Return active CORS origins, excluding localhost defaults in production."""
+        origins: list[str] = list(self.cors_origins)
+        if self.frontend_url and self.frontend_url.strip():
+            cleaned_frontend = self.frontend_url.strip().rstrip("/")
+            if cleaned_frontend not in origins:
+                origins.append(cleaned_frontend)
+
+        if origins:
+            return origins
+        if self.is_production:
+            return []
+        return list(_DEV_DEFAULT_CORS_ORIGINS)
 
 
 class RuntimeCacheSettings:

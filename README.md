@@ -100,7 +100,9 @@ CacheFlow_AI/
 │   └── results.json
 ├── docker-compose.yml
 ├── README.md
+├── render.yaml
 ├── backend/
+│   ├── .env.example
 │   ├── Dockerfile
 │   ├── pyproject.toml
 │   ├── requirements.txt
@@ -144,6 +146,7 @@ CacheFlow_AI/
     ├── index.html
     ├── package.json
     ├── tsconfig.json
+    ├── vercel.json
     ├── vite.config.ts
     └── src/
         ├── App.tsx
@@ -381,15 +384,56 @@ See [benchmarks/README.md](file:///d:/CacheFlow_AI/benchmarks/README.md) and [be
 
 ---
 
-## 10. Deployment Readiness
+## 10. Cloud Deployment Guide (Upstash Redis + Render + Vercel)
 
-Before deploying CacheFlow AI beyond local development (not deployed in this stage):
+CacheFlow AI deploys cleanly across managed services without local Docker Redis:
 
-- **Backend hosting:** Containerized Python 3.11+ service ([backend/Dockerfile](file:///d:/CacheFlow_AI/backend/Dockerfile)) running `uvicorn app.main:app` with sufficient RAM (~1–2 GB) for PyTorch CPU + `all-MiniLM-L6-v2` + FAISS index. Keep to 1 worker while FAISS and analytics live in-process.
-- **Frontend hosting:** Static bundle built via `npm run build` (`frontend/dist/`) served by a CDN/static host (Vercel, Netlify, Nginx) with `VITE_API_BASE_URL` pointing to the HTTPS backend origin.
-- **Production Redis & persistence:** Managed Redis 7+ (or Redis with AOF persistence enabled, matching `--appendonly yes` in [docker-compose.yml](file:///d:/CacheFlow_AI/docker-compose.yml)) on a private network so cached entries survive restarts and rebuild FAISS on boot.
-- **Required environment variables & secrets:** Set `GEMINI_API_KEY`, `GEMINI_MODEL`, `REDIS_URL`, `SIMILARITY_THRESHOLD`, `CACHE_TTL_SECONDS`, and `CORS_ORIGINS` via the platform secret manager (never commit `.env` or expose `GEMINI_API_KEY` in frontend env vars).
-- **Health checks:** Configure platform liveness/readiness probes against `GET /health` (returns `200` when Redis is reachable, `503` when Redis is disconnected).
+```text
+Browser ──HTTPS──▶ Vercel (React/Vite SPA) ──HTTPS + CORS──▶ Render (FastAPI + FAISS + MiniLM, 1 worker)
+                                                                  │           │
+                                                           rediss:// TLS     HTTPS
+                                                                  ▼           ▼
+                                                           Upstash Redis   Google Gemini API
+```
+
+### Step 1 — Create Upstash Redis (TLS)
+1. Sign in to [Upstash Console](https://console.upstash.com/) and create a new **Redis** database in the region closest to your Render service (TLS enabled by default).
+2. Copy the **TLS Redis URL** (`rediss://default:<password>@<endpoint>.upstash.io:6379`).
+3. Keep credentials strictly in Render Environment Variables; never commit `.env` or expose `REDIS_URL`.
+
+### Step 2 — Deploy FastAPI Backend on Render
+1. In [Render Dashboard](https://dashboard.render.com/), choose **New + → Blueprint** (uses [render.yaml](file:///d:/CacheFlow_AI/render.yaml)) or **New + → Web Service** connected to `Kushmeshand/CacheFlow-AI` (`main` branch).
+2. Configure:
+   - **Root Directory:** `backend`
+   - **Runtime:** Python `3.11.9`
+   - **Build Command:**
+     ```bash
+     pip install --upgrade pip && pip install --extra-index-url https://download.pytorch.org/whl/cpu torch && pip install -r requirements.txt
+     ```
+   - **Start Command (strictly 1 worker for in-memory FAISS/analytics):**
+     ```bash
+     uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+     ```
+   - **Health Check Path:** `/health`
+3. Add Environment Variables:
+   - `APP_ENV=production`
+   - `GEMINI_API_KEY=<your-gemini-key>`
+   - `GEMINI_MODEL=gemini-3.5-flash-lite`
+   - `REDIS_URL=rediss://default:<password>@<endpoint>.upstash.io:6379`
+   - `CORS_ORIGINS=https://your-vercel-domain.vercel.app` (update right after Step 3)
+4. **Memory Warning (Free vs. Paid Tier):** PyTorch CPU + `all-MiniLM-L6-v2` + FAISS + FastAPI uses ~420–550 MB RSS at runtime. Render Free (512 MB RAM) and Starter (512 MB RAM) can hit Out-Of-Memory (`OOM`) during model loading or concurrent requests; **Render Standard (2 GB RAM, ~$25/mo)** is recommended for reliable production operation.
+
+### Step 3 — Deploy React Frontend on Vercel
+1. In [Vercel Dashboard](https://vercel.com/), click **Add New → Project** and import `Kushmeshand/CacheFlow-AI`.
+2. Configure:
+   - **Root Directory:** `frontend`
+   - **Framework Preset:** Vite
+   - **Build Command:** `npm run build`
+   - **Output Directory:** `dist`
+   - SPA route refreshes (`/playground`, `/entries`, `/analytics`, `/settings`) are handled by [frontend/vercel.json](file:///d:/CacheFlow_AI/frontend/vercel.json).
+3. Add Environment Variable:
+   - `VITE_API_BASE_URL=https://<your-render-backend>.onrender.com` (no trailing slash).
+4. Deploy and copy your production Vercel URL (`https://<your-app>.vercel.app`), then set `CORS_ORIGINS=https://<your-app>.vercel.app` on Render so cross-origin browser requests succeed without `localhost` origins enabled.
 
 ---
 
