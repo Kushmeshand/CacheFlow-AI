@@ -3,14 +3,10 @@ services:
     name: cacheflow-ai-backend
     runtime: python
     rootDir: backend
-    # Standard plan (2 GB RAM) is recommended because PyTorch + all-MiniLM-L6-v2
-    # + FAISS typically consumes ~420-550 MB RSS and can OOM on 512 MB tiers.
-    plan: standard
-    # Install CPU-only PyTorch wheel first to avoid ~2 GB CUDA dependencies on Render.
-    buildCommand: >-
-      pip install --upgrade pip &&
-      pip install --extra-index-url https://download.pytorch.org/whl/cpu torch &&
-      pip install -r requirements.txt
+    # Free plan (512 MB RAM): lightweight without local PyTorch / Sentence Transformers.
+    # Note: Render Free instances sleep after 15 minutes of inactivity (cold start ~15-30s).
+    plan: free
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
     # Strictly 1 Uvicorn worker: FAISS index and analytics counters live in-process.
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
     healthCheckPath: /health
@@ -28,8 +24,18 @@ services:
         value: "30"
       - key: GEMINI_MAX_RETRIES
         value: "2"
+      - key: EMBEDDING_PROVIDER
+        value: gemini
       - key: EMBEDDING_MODEL
-        value: all-MiniLM-L6-v2
+        value: gemini-embedding-001
+      - key: EMBEDDING_DIMENSION
+        value: "768"
+      - key: EMBEDDING_TIMEOUT_SECONDS
+        value: "15"
+      - key: EMBEDDING_MAX_RETRIES
+        value: "2"
+      - key: QUERY_VECTOR_CACHE_SIZE
+        value: "2048"
       - key: SIMILARITY_THRESHOLD
         value: "0.85"
       - key: CACHE_TTL_SECONDS

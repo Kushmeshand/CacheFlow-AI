@@ -17,7 +17,9 @@ class HealthResponse(BaseModel):
     redis_error: str | None = None
     faiss_index_size: int
     default_model: str
+    embedding_provider: str = "gemini"
     embedding_model: str
+    embedding_dimension: int = 768
     timestamp: str
 
 
@@ -72,8 +74,10 @@ class QueryResponse(BaseModel):
     similarity_score: float | None = None
     matched_query: str | None = None
     response_latency_ms: float
+    cache_lookup_latency_ms: float | None = None
     llm_model: str
     estimated_tokens_saved: int | None = None
+    embedding_reused: bool = False
     entry_id: str
     namespace: str
     normalized_query: str
@@ -91,6 +95,7 @@ class CacheEntrySummary(BaseModel):
     namespace: str
     context: dict[str, str] | None = None
     context_hash: str
+    embedding_provider: str = ""
     embedding_model: str
     embedding_dim: int
     created_at: str
@@ -130,7 +135,9 @@ class CacheSettingsResponse(BaseModel):
     similarity_threshold: float
     ttl_seconds: int
     default_model: str
+    embedding_provider: str = "gemini"
     embedding_model: str
+    embedding_dimension: int = 768
     default_namespace: str
 
 
@@ -150,8 +157,10 @@ class CacheStatsResponse(BaseModel):
     cache_misses: int
     cache_hit_rate: float
     gemini_api_calls: int
+    embedding_api_calls: int = 0
     avg_hit_latency_ms: float
     avg_miss_latency_ms: float
+    avg_cache_lookup_latency_ms: float = 0.0
     current_cache_entries: int
     faiss_index_size: int
 

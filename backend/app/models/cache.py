@@ -25,6 +25,7 @@ class CacheEntry:
     created_at: str
     expires_at: str | None
     ttl_seconds: int
+    embedding_provider: str = ""
     hit_count: int = 0
     metadata: dict[str, Any] = field(default_factory=dict)
 
@@ -41,6 +42,7 @@ class CacheEntry:
             "context": self.context,
             "context_hash": self.context_hash,
             "embedding": self.embedding,
+            "embedding_provider": self.embedding_provider,
             "embedding_model": self.embedding_model,
             "embedding_dim": self.embedding_dim,
             "created_at": self.created_at,
@@ -64,6 +66,7 @@ class CacheEntry:
             context=data.get("context"),
             context_hash=str(data.get("context_hash", "none")),
             embedding=[float(x) for x in data.get("embedding", [])],
+            embedding_provider=str(data.get("embedding_provider", "")),
             embedding_model=str(data.get("embedding_model", "")),
             embedding_dim=int(data.get("embedding_dim", 0)),
             created_at=str(data["created_at"]),
@@ -108,3 +111,5 @@ class QueryOutcome:
     entry_id: str
     namespace: str
     normalized_query: str
+    cache_lookup_latency_ms: float | None = None
+    embedding_reused: bool = False

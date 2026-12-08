@@ -49,12 +49,14 @@ export function AnalyticsPage() {
         { name: 'Total Requests', count: stats.total_queries, fill: '#38bdf8' },
         { name: 'Cache Hits', count: stats.cache_hits, fill: '#10b981' },
         { name: 'Cache Misses', count: stats.cache_misses, fill: '#f59e0b' },
-        { name: 'Gemini API Calls', count: stats.gemini_api_calls, fill: '#818cf8' },
+        { name: 'Gemini LLM Calls', count: stats.gemini_api_calls, fill: '#818cf8' },
+        { name: 'Embedding Calls', count: stats.embedding_api_calls, fill: '#22d3ee' },
       ]
     : [];
 
   const latencyComparisonData = stats
     ? [
+        { name: 'Avg Cache Lookup', ms: stats.avg_cache_lookup_latency_ms, fill: '#22d3ee' },
         { name: 'Average HIT', ms: stats.avg_hit_latency_ms, fill: '#10b981' },
         { name: 'Average MISS', ms: stats.avg_miss_latency_ms, fill: '#6366f1' },
       ]
@@ -112,10 +114,23 @@ export function AnalyticsPage() {
               accent="amber"
             />
             <KpiCard
-              label="Gemini Calls"
+              label="Gemini LLM Calls"
               value={stats.gemini_api_calls.toLocaleString()}
               kind="measured"
               accent="indigo"
+            />
+            <KpiCard
+              label="Embedding API Calls"
+              value={stats.embedding_api_calls.toLocaleString()}
+              subtitle="Excludes exact-query vector reuses"
+              kind="measured"
+              accent="cyan"
+            />
+            <KpiCard
+              label="Avg Cache Lookup Latency"
+              value={`${stats.avg_cache_lookup_latency_ms.toFixed(2)} ms`}
+              kind="measured"
+              accent="cyan"
             />
             <KpiCard
               label="Avg HIT Latency"
@@ -127,7 +142,7 @@ export function AnalyticsPage() {
               label="Avg MISS Latency"
               value={`${stats.avg_miss_latency_ms.toFixed(2)} ms`}
               kind="measured"
-              accent="cyan"
+              accent="indigo"
             />
             <KpiCard
               label="Estimated LLM Calls Avoided"

@@ -183,9 +183,10 @@ export function SettingsPage() {
             {settings && (
               <div className="space-y-3">
                 <div className="rounded-lg border border-slate-800/80 bg-slate-950/70 p-3">
-                  <span className="block text-[11px] text-slate-400">Embedding Model</span>
+                  <span className="block text-[11px] text-slate-400">Embedding Provider &amp; Model</span>
                   <span className="mt-0.5 block font-mono text-sm text-slate-100">
-                    {settings.embedding_model}
+                    {settings.embedding_provider ?? 'gemini'} / {settings.embedding_model} (
+                    {settings.embedding_dimension ?? 768}-d)
                   </span>
                 </div>
                 <div className="rounded-lg border border-slate-800/80 bg-slate-950/70 p-3">

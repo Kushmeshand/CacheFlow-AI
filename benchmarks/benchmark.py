@@ -34,7 +34,7 @@ from app.config import RuntimeCacheSettings, Settings  # noqa: E402
 from app.models.cache import CacheEntry  # noqa: E402
 from app.services.analytics_service import AnalyticsService  # noqa: E402
 from app.services.cache_service import CacheService  # noqa: E402
-from app.services.embedding_service import EmbeddingService  # noqa: E402
+from app.services.embedding_service import build_embedding_service  # noqa: E402
 from app.services.faiss_service import FaissService  # noqa: E402
 from app.services.gemini_service import GeminiService  # noqa: E402
 from app.services.redis_service import RedisService  # noqa: E402
@@ -133,15 +133,21 @@ def run_benchmark(
             "GEMINI_API_KEY must be configured in .env to run real-service benchmarks."
         )
 
-    embedder = EmbeddingService(model_name=cfg.embedding_model)
+    embedder = build_embedding_service(cfg)
     embedder.warmup()
-    faiss_svc = FaissService(dimension=embedder.dimension)
+    faiss_svc = FaissService(
+        dimension=embedder.dimension,
+        embedding_provider=embedder.provider_name,
+        embedding_model=embedder.model_name,
+    )
     analytics = AnalyticsService()
     runtime_settings = RuntimeCacheSettings(
         similarity_threshold=threshold,
         ttl_seconds=3600,
         default_model=cfg.gemini_model,
-        embedding_model=cfg.embedding_model,
+        embedding_provider=embedder.provider_name,
+        embedding_model=embedder.model_name,
+        embedding_dimension=embedder.dimension,
         default_namespace="benchmark",
     )
     cache_svc = CacheService(
@@ -239,6 +245,7 @@ def run_benchmark(
                 context=None,
                 context_hash=ctx_hash,
                 embedding=vec.tolist(),
+                embedding_provider=embedder.provider_name,
                 embedding_model=embedder.model_name,
                 embedding_dim=int(vec.shape[0]),
                 created_at=now.isoformat(),
@@ -320,6 +327,7 @@ def run_benchmark(
                 "python_version": platform.python_version(),
                 "machine": platform.machine(),
                 "cpu_count": os.cpu_count(),
+                "embedding_provider": embedder.provider_name,
                 "embedding_model": embedder.model_name,
                 "embedding_dimension": embedder.dimension,
                 "gemini_model": cfg.gemini_model,

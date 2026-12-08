@@ -9,10 +9,13 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from app.models.cache import CacheEntry
 from app.services.analytics_service import AnalyticsService
+from app.services.embedding_service import EmbeddingService, GeminiEmbeddingProvider
+from app.services.exceptions import EmbeddingServiceError, IncompatibleEmbeddingError
 from app.services.faiss_service import FaissService
 from app.services.redis_service import RedisService
-from tests.conftest import DeterministicEmbeddingService, MockGeminiService
+from tests.conftest import DeterministicEmbeddingProvider, MockGeminiService
 
 
 def test_health_endpoint_healthy(client: TestClient) -> None:
@@ -256,12 +259,16 @@ def test_faiss_index_rebuilds_from_redis_on_startup(
 ) -> None:
     # Populate Redis via first app instance
     redis_svc_1 = RedisService(key_prefix="cacheflow_test", client=fake_redis_client)
-    embedder_1 = DeterministicEmbeddingService(dimension=384)
+    embedder_1 = EmbeddingService(provider=DeterministicEmbeddingProvider(dimension=768))
     gemini_1 = MockGeminiService()
     app_1 = create_app(
         settings=test_settings,
         embedding_service=embedder_1,
-        faiss_service=FaissService(dimension=384),
+        faiss_service=FaissService(
+            dimension=768,
+            embedding_provider=embedder_1.provider_name,
+            embedding_model=embedder_1.model_name,
+        ),
         redis_service=redis_svc_1,
         gemini_service=gemini_1,
         analytics_service=AnalyticsService(),
@@ -274,13 +281,17 @@ def test_faiss_index_rebuilds_from_redis_on_startup(
 
     # Simulate fresh process restart with empty FAISS index and same Redis backend
     redis_svc_2 = RedisService(key_prefix="cacheflow_test", client=fake_redis_client)
-    fresh_faiss = FaissService(dimension=384)
+    fresh_faiss = FaissService(
+        dimension=768,
+        embedding_provider="deterministic",
+        embedding_model="deterministic-test-768",
+    )
     assert fresh_faiss.size == 0
     gemini_2 = MockGeminiService()
 
     app_2 = create_app(
         settings=test_settings,
-        embedding_service=DeterministicEmbeddingService(dimension=384),
+        embedding_service=EmbeddingService(provider=DeterministicEmbeddingProvider(dimension=768)),
         faiss_service=fresh_faiss,
         redis_service=redis_svc_2,
         gemini_service=gemini_2,
@@ -379,3 +390,170 @@ def test_redis_tls_detection_and_credential_redaction() -> None:
     except RedisServiceError as exc:
         assert "super_secret_token" not in str(exc)
         assert "[REDACTED]" in str(exc)
+
+
+def test_gemini_embedding_provider_normalization_dimensions_and_errors() -> None:
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    raw_values = [3.0] + [4.0] + [0.0] * 766
+    fake_client = SimpleNamespace(
+        models=SimpleNamespace(
+            embed_content=lambda **_kwargs: SimpleNamespace(
+                embeddings=[SimpleNamespace(values=raw_values)]
+            )
+        )
+    )
+    provider = GeminiEmbeddingProvider(
+        api_key="SECRET_EMB_KEY",
+        model_name="gemini-embedding-001",
+        dimension=768,
+        client=fake_client,
+    )
+    vec = provider.encode("what is semantic caching?")
+    assert vec.shape == (768,)
+    assert abs(float(np.linalg.norm(vec)) - 1.0) < 1e-5
+    assert abs(float(vec[0]) - 0.6) < 1e-5
+    assert abs(float(vec[1]) - 0.8) < 1e-5
+
+    bad_dim_client = SimpleNamespace(
+        models=SimpleNamespace(
+            embed_content=lambda **_kwargs: SimpleNamespace(
+                embeddings=[SimpleNamespace(values=[1.0] * 384)]
+            )
+        )
+    )
+    bad_dim_provider = GeminiEmbeddingProvider(
+        api_key="SECRET_EMB_KEY",
+        dimension=768,
+        client=bad_dim_client,
+    )
+    try:
+        bad_dim_provider.encode("test")
+        raise AssertionError("Expected EmbeddingServiceError")
+    except EmbeddingServiceError as exc:
+        assert exc.category == "dimension_mismatch"
+
+    def raise_auth(**_kwargs):
+        err = RuntimeError("Invalid API key SECRET_EMB_KEY")
+        err.code = 401
+        err.status = "UNAUTHENTICATED"
+        raise err
+
+    err_client = SimpleNamespace(models=SimpleNamespace(embed_content=raise_auth))
+    err_provider = GeminiEmbeddingProvider(
+        api_key="SECRET_EMB_KEY",
+        max_retries=2,
+        retry_backoff_seconds=0.0,
+        client=err_client,
+    )
+    try:
+        err_provider.encode("test")
+        raise AssertionError("Expected EmbeddingServiceError")
+    except EmbeddingServiceError as exc:
+        assert exc.category == "authentication"
+        assert "SECRET_EMB_KEY" not in str(exc)
+        assert "[REDACTED]" in str(exc)
+
+
+def test_faiss_rejects_incompatible_embedding_models_and_dimensions(
+    test_settings: Settings,
+    fake_redis_client: fakeredis.FakeRedis,
+) -> None:
+    faiss_768 = FaissService(
+        dimension=768,
+        embedding_provider="gemini",
+        embedding_model="gemini-embedding-001",
+    )
+    try:
+        faiss_768.add("bad-dim", [1.0] + [0.0] * 383)
+        raise AssertionError("Expected IncompatibleEmbeddingError")
+    except IncompatibleEmbeddingError:
+        pass
+
+    try:
+        faiss_768.add(
+            "bad-model",
+            [1.0] + [0.0] * 767,
+            embedding_provider="gemini",
+            embedding_model="all-MiniLM-L6-v2",
+        )
+        raise AssertionError("Expected IncompatibleEmbeddingError")
+    except IncompatibleEmbeddingError:
+        pass
+
+    redis_svc = RedisService(key_prefix="cacheflow_mig", client=fake_redis_client)
+    redis_svc.set_index_metadata("sentence_transformers", "all-MiniLM-L6-v2", 384)
+    redis_svc.save_entry(
+        CacheEntry(
+            entry_id="legacy-minilm-1",
+            faiss_id=1,
+            original_query="What is machine learning?",
+            normalized_query="what is machine learning?",
+            response="Legacy answer",
+            model_id="gemini-3.5-flash-lite",
+            namespace="default",
+            context=None,
+            context_hash="none",
+            embedding=[1.0] + [0.0] * 383,
+            embedding_provider="",
+            embedding_model="all-MiniLM-L6-v2",
+            embedding_dim=384,
+            created_at="2026-12-08T00:00:00+00:00",
+            expires_at=None,
+            ttl_seconds=3600,
+        )
+    )
+
+    embedder = EmbeddingService(
+        provider=DeterministicEmbeddingProvider(dimension=768, model_name="gemini-embedding-001")
+    )
+    new_faiss = FaissService(
+        dimension=768,
+        embedding_provider="deterministic",
+        embedding_model="gemini-embedding-001",
+    )
+    gemini_mock = MockGeminiService()
+    app = create_app(
+        settings=test_settings,
+        embedding_service=embedder,
+        faiss_service=new_faiss,
+        redis_service=redis_svc,
+        gemini_service=gemini_mock,
+        analytics_service=AnalyticsService(),
+        warmup_embeddings=False,
+    )
+    with TestClient(app) as test_client:
+        health = test_client.get("/health").json()
+        assert health["faiss_index_size"] == 0
+        assert new_faiss.last_rebuild_skipped_count == 1
+
+        r1 = test_client.post("/api/query", json={"query": "What is machine learning?"}).json()
+        assert r1["cache_status"] == "MISS"
+        assert len(gemini_mock.calls) == 1
+
+
+def test_embedding_api_calls_separated_from_llm_calls_and_reused_on_exact_hit(
+    client: TestClient,
+    mock_gemini: MockGeminiService,
+) -> None:
+    r1 = client.post("/api/query", json={"query": "What is machine learning?"}).json()
+    assert r1["cache_status"] == "MISS"
+    assert r1["embedding_reused"] is False
+
+    r2 = client.post("/api/query", json={"query": "  what   is machine learning? "}).json()
+    assert r2["cache_status"] == "HIT"
+    assert r2["embedding_reused"] is True
+
+    r3 = client.post("/api/query", json={"query": "Can you explain machine learning?"}).json()
+    assert r3["cache_status"] == "HIT"
+    assert r3["embedding_reused"] is False
+
+    stats = client.get("/api/cache/stats").json()
+    assert stats["total_queries"] == 3
+    assert stats["cache_hits"] == 2
+    assert stats["cache_misses"] == 1
+    assert stats["gemini_api_calls"] == 1
+    assert stats["embedding_api_calls"] == 2
+    assert len(mock_gemini.calls) == 1

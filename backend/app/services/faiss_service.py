@@ -10,6 +10,7 @@ import faiss
 import numpy as np
 
 from app.models.cache import CacheEntry, FaissSearchCandidate
+from app.services.exceptions import IncompatibleEmbeddingError
 
 logger = logging.getLogger(__name__)
 
@@ -17,13 +18,21 @@ logger = logging.getLogger(__name__)
 class FaissService:
     """Manages an in-memory FAISS IndexIDMap2(IndexFlatIP) synchronized with Redis."""
 
-    def __init__(self, dimension: int = 384) -> None:
-        self.dimension = dimension
+    def __init__(
+        self,
+        dimension: int = 768,
+        embedding_provider: str = "gemini",
+        embedding_model: str = "gemini-embedding-001",
+    ) -> None:
+        self.dimension = int(dimension)
+        self.embedding_provider = embedding_provider
+        self.embedding_model = embedding_model
         self._lock = threading.RLock()
-        self._index = self._create_empty_index(dimension)
+        self._index = self._create_empty_index(self.dimension)
         self._faiss_to_entry: dict[int, str] = {}
         self._entry_to_faiss: dict[str, int] = {}
         self._next_id: int = 1
+        self.last_rebuild_skipped_count: int = 0
 
     @staticmethod
     def _create_empty_index(dimension: int) -> faiss.IndexIDMap2:
@@ -36,11 +45,44 @@ class FaissService:
         if arr.ndim == 1:
             arr = arr.reshape(1, -1)
         if arr.shape != (1, dimension):
-            raise ValueError(f"Expected vector shape (1, {dimension}), got {arr.shape}.")
+            raise IncompatibleEmbeddingError(
+                f"Expected vector shape (1, {dimension}), got {arr.shape}."
+            )
         norm = float(np.linalg.norm(arr))
         if norm > 0.0:
             arr = arr / norm
         return np.ascontiguousarray(arr, dtype=np.float32)
+
+    def configure_space(
+        self,
+        dimension: int,
+        embedding_provider: str,
+        embedding_model: str,
+    ) -> None:
+        """Reconfigure vector space metadata and reset the index if space changed."""
+        with self._lock:
+            changed = (
+                self.dimension != int(dimension)
+                or self.embedding_provider != embedding_provider
+                or self.embedding_model != embedding_model
+            )
+            self.dimension = int(dimension)
+            self.embedding_provider = embedding_provider
+            self.embedding_model = embedding_model
+            if changed:
+                self.reset()
+
+    def is_entry_compatible(self, entry: CacheEntry) -> bool:
+        """Return True only when an entry matches the active FAISS vector space."""
+        if len(entry.embedding) != self.dimension:
+            return False
+        if entry.embedding_dim != self.dimension:
+            return False
+        if entry.embedding_model != self.embedding_model:
+            return False
+        if self.embedding_provider and entry.embedding_provider != self.embedding_provider:
+            return False
+        return True
 
     @property
     def size(self) -> int:
@@ -59,11 +101,23 @@ class FaissService:
         entry_id: str,
         vector: np.ndarray | list[float],
         faiss_id: int | None = None,
+        embedding_provider: str | None = None,
+        embedding_model: str | None = None,
     ) -> int:
         """Add an L2-normalized embedding vector for an entry_id into FAISS."""
+        if embedding_model is not None and embedding_model != self.embedding_model:
+            raise IncompatibleEmbeddingError(
+                f"Cannot add vector for model '{embedding_model}' to FAISS index "
+                f"configured for '{self.embedding_model}'."
+            )
+        if embedding_provider is not None and embedding_provider != self.embedding_provider:
+            raise IncompatibleEmbeddingError(
+                f"Cannot add vector for provider '{embedding_provider}' to FAISS index "
+                f"configured for '{self.embedding_provider}'."
+            )
+
         prepared = self._prepare_vector(vector, self.dimension)
         with self._lock:
-            # Remove previous vector if entry_id is somehow overwritten
             if entry_id in self._entry_to_faiss:
                 self.remove_by_entry_id(entry_id)
 
@@ -95,7 +149,6 @@ class FaissService:
                 fid = int(raw_id)
                 if fid == -1:
                     continue
-                # Clamp tiny floating-point overshoot from normalized inner product
                 score = float(min(1.0, max(-1.0, raw_score)))
                 candidates.append(
                     FaissSearchCandidate(
@@ -135,26 +188,34 @@ class FaissService:
             self._next_id = 1
 
     def rebuild(self, entries: Iterable[CacheEntry]) -> int:
-        """Rebuild the entire FAISS index from valid Redis cache entries."""
+        """Rebuild the FAISS index using only entries compatible with active model/dim."""
         entry_list = list(entries)
         with self._lock:
             new_index = self._create_empty_index(self.dimension)
             new_faiss_to_entry: dict[int, str] = {}
             new_entry_to_faiss: dict[str, int] = {}
             max_id = 0
+            skipped = 0
 
             vectors: list[np.ndarray] = []
             ids: list[int] = []
 
             for entry in entry_list:
-                if len(entry.embedding) != self.dimension:
+                if not self.is_entry_compatible(entry):
+                    skipped += 1
                     logger.warning(
-                        "Skipping entry '%s' during FAISS rebuild: dim %d != %d.",
+                        "Skipping incompatible entry '%s' during FAISS rebuild "
+                        "(entry=%s/%s/%d, active=%s/%s/%d).",
                         entry.entry_id,
-                        len(entry.embedding),
+                        entry.embedding_provider or "legacy",
+                        entry.embedding_model,
+                        entry.embedding_dim,
+                        self.embedding_provider,
+                        self.embedding_model,
                         self.dimension,
                     )
                     continue
+
                 prepared = self._prepare_vector(entry.embedding, self.dimension)[0]
                 fid = int(entry.faiss_id)
                 if fid in new_faiss_to_entry or fid <= 0:
@@ -174,5 +235,10 @@ class FaissService:
             self._faiss_to_entry = new_faiss_to_entry
             self._entry_to_faiss = new_entry_to_faiss
             self._next_id = max_id + 1
-            logger.info("Rebuilt FAISS index with %d vectors.", len(vectors))
+            self.last_rebuild_skipped_count = skipped
+            logger.info(
+                "Rebuilt FAISS index with %d compatible vectors (%d skipped).",
+                len(vectors),
+                skipped,
+            )
             return len(vectors)

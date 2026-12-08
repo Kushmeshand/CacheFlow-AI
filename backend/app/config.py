@@ -39,20 +39,25 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "CacheFlow AI"
-    app_version: str = "0.1.0"
+    app_version: str = "0.2.0"
     app_env: str = "development"
     log_level: str = "INFO"
 
-    # Google Gemini API
+    # Google Gemini API (shared key for hosted embeddings and LLM generation)
     gemini_api_key: str | None = Field(default=None)
     gemini_model: str = Field(default="gemini-3.5-flash-lite")
     gemini_timeout_seconds: float = Field(default=30.0, gt=0.0)
     gemini_max_retries: int = Field(default=2, ge=0, le=5)
 
-    # Embeddings & Semantic Similarity
-    embedding_model: str = Field(default="all-MiniLM-L6-v2")
+    # Hosted Embeddings & Semantic Similarity
+    embedding_provider: str = Field(default="gemini", min_length=1)
+    embedding_model: str = Field(default="gemini-embedding-001", min_length=1)
+    embedding_dimension: int = Field(default=768, ge=1, le=3072)
+    embedding_timeout_seconds: float = Field(default=15.0, gt=0.0)
+    embedding_max_retries: int = Field(default=2, ge=0, le=5)
     similarity_threshold: float = Field(default=0.85, ge=0.0, le=1.0)
     faiss_search_top_k: int = Field(default=20, ge=1, le=200)
+    query_vector_cache_size: int = Field(default=2048, ge=0, le=20000)
 
     # Redis & Cache TTL (supports redis:// and Upstash rediss:// TLS URLs)
     redis_url: str = Field(default="redis://localhost:6379/0")
@@ -99,14 +104,18 @@ class RuntimeCacheSettings:
         similarity_threshold: float,
         ttl_seconds: int,
         default_model: str,
+        embedding_provider: str,
         embedding_model: str,
+        embedding_dimension: int,
         default_namespace: str,
     ) -> None:
         self._lock = threading.RLock()
         self._similarity_threshold = similarity_threshold
         self._ttl_seconds = ttl_seconds
         self.default_model = default_model
+        self.embedding_provider = embedding_provider
         self.embedding_model = embedding_model
+        self.embedding_dimension = embedding_dimension
         self.default_namespace = default_namespace
 
     @property

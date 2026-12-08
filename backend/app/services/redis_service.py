@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import UTC, datetime
+from typing import Any
 
 import redis
 from redis.exceptions import RedisError
@@ -55,6 +57,48 @@ class RedisService:
 
     def _entry_pattern(self) -> str:
         return f"{self.key_prefix}:entry:*"
+
+    def _index_meta_key(self) -> str:
+        return f"{self.key_prefix}:index_meta"
+
+    def get_index_metadata(self) -> dict[str, Any] | None:
+        """Retrieve stored embedding vector-space metadata from Redis."""
+        key = self._index_meta_key()
+        try:
+            raw = self._client.get(key)
+        except RedisError as exc:
+            raise RedisServiceError(
+                f"Failed to read index metadata: {_redact_redis_credentials(str(exc))}"
+            ) from exc
+        if raw is None:
+            return None
+        try:
+            data = json.loads(raw)
+            return dict(data) if isinstance(data, dict) else None
+        except (json.JSONDecodeError, TypeError, ValueError):
+            return None
+
+    def set_index_metadata(
+        self,
+        embedding_provider: str,
+        embedding_model: str,
+        embedding_dimension: int,
+    ) -> None:
+        """Persist active embedding provider, model, and dimension metadata in Redis."""
+        payload = json.dumps(
+            {
+                "embedding_provider": embedding_provider,
+                "embedding_model": embedding_model,
+                "embedding_dim": int(embedding_dimension),
+                "updated_at": datetime.now(UTC).isoformat(),
+            }
+        )
+        try:
+            self._client.set(self._index_meta_key(), payload)
+        except RedisError as exc:
+            raise RedisServiceError(
+                f"Failed to persist index metadata: {_redact_redis_credentials(str(exc))}"
+            ) from exc
 
     def ping(self) -> bool:
         """Check Redis connectivity."""

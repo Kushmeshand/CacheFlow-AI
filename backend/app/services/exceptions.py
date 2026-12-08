@@ -12,7 +12,7 @@ class RedisServiceError(CacheFlowError):
 
 
 class GeminiServiceError(CacheFlowError):
-    """Raised when calling the Gemini API fails or is misconfigured."""
+    """Raised when calling the Gemini LLM API fails or is misconfigured."""
 
     def __init__(
         self,
@@ -23,6 +23,24 @@ class GeminiServiceError(CacheFlowError):
         super().__init__(message)
         self.category = category
         self.http_status = http_status
+
+
+class EmbeddingServiceError(CacheFlowError):
+    """Raised when generating query embeddings fails or provider config is invalid."""
+
+    def __init__(
+        self,
+        message: str,
+        category: str = "embedding_error",
+        http_status: int = 502,
+    ) -> None:
+        super().__init__(message)
+        self.category = category
+        self.http_status = http_status
+
+
+class IncompatibleEmbeddingError(CacheFlowError):
+    """Raised when vectors from different models or dimensions are mixed."""
 
 
 class CacheEntryNotFoundError(CacheFlowError):

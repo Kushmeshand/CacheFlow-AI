@@ -228,9 +228,16 @@ export function QueryPlaygroundPage() {
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2 text-xs text-slate-400">
-                  <Clock className="h-3.5 w-3.5 text-cyan-400" />
-                  <span>{latestResult.response_latency_ms.toFixed(2)} ms</span>
+                <div className="flex items-center gap-3 text-xs text-slate-400">
+                  {typeof latestResult.cache_lookup_latency_ms === 'number' && (
+                    <span className="hidden sm:inline text-slate-400">
+                      Lookup {latestResult.cache_lookup_latency_ms.toFixed(2)} ms
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 text-cyan-400" />
+                    <span>{latestResult.response_latency_ms.toFixed(2)} ms total</span>
+                  </span>
                 </div>
               </div>
 
@@ -282,9 +289,12 @@ export function QueryPlaygroundPage() {
                 </div>
 
                 <div className="rounded-lg border border-slate-800/80 bg-slate-950/60 p-3">
-                  <span className="block text-[11px] text-slate-400">Entry ID · Namespace</span>
+                  <span className="block text-[11px] text-slate-400">
+                    Query Vector Source · Namespace
+                  </span>
                   <span className="mt-0.5 block truncate font-mono text-xs text-slate-300">
-                    {latestResult.entry_id.slice(0, 12)}… · {latestResult.namespace}
+                    {latestResult.embedding_reused ? 'Reused local vector' : 'Embedding API'} ·{' '}
+                    {latestResult.namespace}
                   </span>
                 </div>
               </div>

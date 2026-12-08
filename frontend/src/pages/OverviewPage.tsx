@@ -156,12 +156,20 @@ export function OverviewPage() {
               icon={<Gauge className="h-4 w-4" />}
             />
             <KpiCard
-              label="Gemini API Calls"
+              label="Gemini LLM Calls"
               value={stats.gemini_api_calls.toLocaleString()}
-              subtitle="Actual upstream LLM requests made"
+              subtitle="Upstream LLM generation requests"
               kind="measured"
               accent="indigo"
               icon={<Cpu className="h-4 w-4" />}
+            />
+            <KpiCard
+              label="Embedding API Calls"
+              value={stats.embedding_api_calls.toLocaleString()}
+              subtitle={`Avg cache lookup: ${stats.avg_cache_lookup_latency_ms.toFixed(1)} ms`}
+              kind="measured"
+              accent="cyan"
+              icon={<Zap className="h-4 w-4" />}
             />
             <KpiCard
               label="Active Cache Entries"

@@ -1,6 +1,6 @@
 # CacheFlow AI
 
-**CacheFlow AI** is a production-minded semantic caching backend for Large Language Model (LLM) applications. Instead of caching only exact string matches, it embeds incoming queries with Sentence Transformers, performs cosine-similarity vector search in FAISS, stores responses and metadata with TTL in Redis, and falls back to the Google Gemini API (`gemini-3.5-flash-lite` by default) only on cache misses.
+**CacheFlow AI** is a production-minded semantic caching backend and dashboard for Large Language Model (LLM) applications. Instead of caching only exact string matches, it embeds incoming queries via Google's hosted **Gemini Embeddings API (`gemini-embedding-001`, 768-d)**, performs cosine-similarity vector search in **FAISS (`IndexIDMap2(IndexFlatIP)`)**, stores responses and metadata with TTL in **Redis** (local Docker or Upstash TLS), and calls **Gemini LLM (`gemini-3.5-flash-lite`)** only on cache misses. Local PyTorch / Sentence Transformers are not required in production, keeping backend memory well within Render Free's 512 MB RAM budget.
 
 ---
 
@@ -28,8 +28,10 @@ LLM API calls are often the highest-latency and highest-cost component in AI app
 flowchart TD
     Client["Client Application"] -->|"POST /api/query"| API["FastAPI REST Layer"]
     API --> Norm["Query Normalization & Context Hashing"]
-    Norm --> Embed["Sentence Transformers (all-MiniLM-L6-v2)"]
-    Embed -->|"L2-Normalized 384-d Vector"| FAISS["FAISS IndexIDMap2(IndexFlatIP)"]
+    Norm --> VecCache{"Exact Normalized Query Vector Cached?"}
+    VecCache -->|"Yes (0 API calls)"| FAISS["FAISS IndexIDMap2(IndexFlatIP)"]
+    VecCache -->|"No"| Embed["Gemini Embeddings API (gemini-embedding-001)"]
+    Embed -->|"L2-Normalized 768-d Vector"| FAISS
 
     FAISS -->|"Top-K Cosine Candidates"| Check{"Similarity >= Threshold?"}
     Check -->|"No"| MissFlow["Cache MISS"]
@@ -52,7 +54,7 @@ flowchart TD
 #### Cache MISS Flow
 1. Receive `POST /api/query` with `query`, optional `model`, `namespace`, `context`, and `similarity_threshold`.
 2. Normalize the query (Unicode NFKC, collapse whitespace, trim, lowercase) and compute a deterministic SHA-256 `context_hash`.
-3. Generate an L2-normalized 384-dimensional embedding via `all-MiniLM-L6-v2`.
+3. Reuse the L2-normalized 768-d vector from the bounded exact normalized-query cache if present, or call **Gemini Embeddings API (`gemini-embedding-001`, `output_dimensionality=768`, `SEMANTIC_SIMILARITY`)** and L2-normalize client-side.
 4. Search FAISS `IndexFlatIP` for the top-k nearest vectors.
 5. When no valid, compatible cached entry meets the similarity threshold:
    - Call the Google Gemini API (`gemini-3.5-flash-lite` by default).
@@ -78,7 +80,7 @@ flowchart TD
 | Responsibility | FAISS (`IndexIDMap2(IndexFlatIP)`) | Redis |
 |---|---|---|
 | **Primary Role** | High-speed in-memory vector similarity search | Durable key-value storage & TTL expiration |
-| **Stored Data** | L2-normalized 384-d float32 vectors + `int64` IDs | Full entry JSON (query, answer, model, namespace, context, embedding, timestamps, metadata) |
+| **Stored Data** | L2-normalized 768-d float32 vectors + `int64` IDs | Full entry JSON (query, answer, model, namespace, context, embedding metadata, timestamps) |
 | **Expiration** | No native TTL; stale IDs pruned lazily or on startup | Automatic key expiration via `EX` TTL (`3600s` default) |
 | **Startup Recovery** | Rebuilt from all active Redis entries via `SCAN` | Source of truth across backend restarts |
 | **Concurrency** | Protected by `threading.RLock` around reads & mutations | Atomic per-key commands + generation guard on `clear_cache` |
@@ -389,11 +391,12 @@ See [benchmarks/README.md](file:///d:/CacheFlow_AI/benchmarks/README.md) and [be
 CacheFlow AI deploys cleanly across managed services without local Docker Redis:
 
 ```text
-Browser ──HTTPS──▶ Vercel (React/Vite SPA) ──HTTPS + CORS──▶ Render (FastAPI + FAISS + MiniLM, 1 worker)
+Browser ──HTTPS──▶ Vercel (React/Vite SPA) ──HTTPS + CORS──▶ Render Free (FastAPI + FAISS, 1 worker)
                                                                   │           │
                                                            rediss:// TLS     HTTPS
                                                                   ▼           ▼
                                                            Upstash Redis   Google Gemini API
+                                                                           (Embeddings + LLM)
 ```
 
 ### Step 1 — Create Upstash Redis (TLS)
@@ -408,7 +411,7 @@ Browser ──HTTPS──▶ Vercel (React/Vite SPA) ──HTTPS + CORS──▶
    - **Runtime:** Python `3.11.9`
    - **Build Command:**
      ```bash
-     pip install --upgrade pip && pip install --extra-index-url https://download.pytorch.org/whl/cpu torch && pip install -r requirements.txt
+     pip install --upgrade pip && pip install -r requirements.txt
      ```
    - **Start Command (strictly 1 worker for in-memory FAISS/analytics):**
      ```bash
@@ -419,9 +422,17 @@ Browser ──HTTPS──▶ Vercel (React/Vite SPA) ──HTTPS + CORS──▶
    - `APP_ENV=production`
    - `GEMINI_API_KEY=<your-gemini-key>`
    - `GEMINI_MODEL=gemini-3.5-flash-lite`
+   - `EMBEDDING_PROVIDER=gemini`
+   - `EMBEDDING_MODEL=gemini-embedding-001`
+   - `EMBEDDING_DIMENSION=768`
    - `REDIS_URL=rediss://default:<password>@<endpoint>.upstash.io:6379`
    - `CORS_ORIGINS=https://your-vercel-domain.vercel.app` (update right after Step 3)
-4. **Memory Warning (Free vs. Paid Tier):** PyTorch CPU + `all-MiniLM-L6-v2` + FAISS + FastAPI uses ~420–550 MB RSS at runtime. Render Free (512 MB RAM) and Starter (512 MB RAM) can hit Out-Of-Memory (`OOM`) during model loading or concurrent requests; **Render Standard (2 GB RAM, ~$25/mo)** is recommended for reliable production operation.
+4. **Free-Tier Quotas, Costs & Memory Transparency:**
+   - **Render Free (512 MB RAM):** Without PyTorch / Sentence Transformers, the backend fits comfortably within 512 MB RAM. However, Render Free instances sleep after 15 minutes of inactivity (causing ~15–30s cold starts) and have monthly free-hour limits.
+   - **Upstash Redis Free:** Subject to monthly command and storage limits; exceeding free allowances or upgrading requires pay-as-you-go billing.
+   - **Vercel Hobby (Free):** Free for personal/non-commercial projects within Hobby bandwidth and build quotas.
+   - **Google Gemini API (Embeddings + Generation):** Both `gemini-embedding-001` and `gemini-3.5-flash-lite` share your Google AI Studio / Gemini API project quotas (RPM, TPM, RPD). Exact repeated normalized queries reuse the cached query vector locally (`0` embedding calls), while new/paraphrased queries call the Embeddings API. If billing is enabled on your Google Cloud/AI Studio project, usage beyond free quotas incurs standard per-token/per-request charges.
+   - **Redis Migration Note (from `all-MiniLM-L6-v2` 384-d):** Cache entries generated under older embedding models or dimensions are incompatible with `gemini-embedding-001` (768-d). On startup, CacheFlow AI checks `{prefix}:index_meta`, skips incompatible legacy entries during FAISS rebuild, and prevents cross-model/cross-dimension comparisons. Clear legacy entries via `DELETE /api/cache/clear` or let them expire via TTL.
 
 ### Step 3 — Deploy React Frontend on Vercel
 1. In [Vercel Dashboard](https://vercel.com/), click **Add New → Project** and import `Kushmeshand/CacheFlow-AI`.

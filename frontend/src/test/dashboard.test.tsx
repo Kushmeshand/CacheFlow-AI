@@ -39,7 +39,9 @@ const HEALTH_OK: HealthResponse = {
   redis_error: null,
   faiss_index_size: 2,
   default_model: 'gemini-3.5-flash-lite',
-  embedding_model: 'all-MiniLM-L6-v2',
+  embedding_provider: 'gemini',
+  embedding_model: 'gemini-embedding-001',
+  embedding_dimension: 768,
   timestamp: '2026-12-08T13:00:00Z',
 };
 
@@ -49,8 +51,10 @@ const STATS_SAMPLE: CacheStatsResponse = {
   cache_misses: 4,
   cache_hit_rate: 0.6,
   gemini_api_calls: 4,
+  embedding_api_calls: 7,
   avg_hit_latency_ms: 14.2,
   avg_miss_latency_ms: 420.5,
+  avg_cache_lookup_latency_ms: 45.8,
   current_cache_entries: 4,
   faiss_index_size: 4,
   estimated_llm_calls_avoided: 6,
@@ -108,7 +112,9 @@ const SETTINGS_SAMPLE: CacheSettingsResponse = {
   similarity_threshold: 0.85,
   ttl_seconds: 3600,
   default_model: 'gemini-3.5-flash-lite',
-  embedding_model: 'all-MiniLM-L6-v2',
+  embedding_provider: 'gemini',
+  embedding_model: 'gemini-embedding-001',
+  embedding_dimension: 768,
   default_namespace: 'default',
 };
 
@@ -135,6 +141,7 @@ describe('CacheFlow AI Dashboard', () => {
     expect(await screen.findByText('10')).toBeInTheDocument();
     expect(screen.getByText('60.0%')).toBeInTheDocument();
     expect(screen.getByText('420')).toBeInTheDocument();
+    expect(screen.getByText('7')).toBeInTheDocument();
     expect(screen.getAllByText('Backend & Redis Online').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Measured').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Estimated').length).toBeGreaterThan(0);
@@ -222,6 +229,7 @@ describe('CacheFlow AI Dashboard', () => {
 
     expect(await screen.findByText('60.0%')).toBeInTheDocument();
     expect(screen.getByText('40.0%')).toBeInTheDocument();
+    expect(screen.getByText('45.80 ms')).toBeInTheDocument();
     expect(screen.getByText('14.20 ms')).toBeInTheDocument();
     expect(screen.getByText('420.50 ms')).toBeInTheDocument();
     expect(
@@ -289,7 +297,7 @@ describe('CacheFlow AI Dashboard', () => {
 
     expect(thresholdInput).toHaveValue(0.85);
     expect(ttlInput).toHaveValue(3600);
-    expect(screen.getByText('all-MiniLM-L6-v2')).toBeInTheDocument();
+    expect(screen.getByText(/gemini \/ gemini-embedding-001 \(768-d\)/i)).toBeInTheDocument();
     expect(screen.getByText('gemini-3.5-flash-lite')).toBeInTheDocument();
 
     await user.clear(thresholdInput);

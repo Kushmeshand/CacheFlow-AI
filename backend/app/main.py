@@ -12,7 +12,7 @@ from app.api.routes import router
 from app.config import RuntimeCacheSettings, Settings, get_settings
 from app.services.analytics_service import AnalyticsService
 from app.services.cache_service import CacheService
-from app.services.embedding_service import EmbeddingService
+from app.services.embedding_service import EmbeddingService, build_embedding_service
 from app.services.exceptions import RedisServiceError
 from app.services.faiss_service import FaissService
 from app.services.gemini_service import GeminiService
@@ -41,15 +41,21 @@ def create_app(
     cfg = settings or get_settings()
     _configure_logging(cfg.log_level)
 
+    embedder = embedding_service or build_embedding_service(cfg)
     runtime_settings = RuntimeCacheSettings(
         similarity_threshold=cfg.similarity_threshold,
         ttl_seconds=cfg.cache_ttl_seconds,
         default_model=cfg.gemini_model,
-        embedding_model=cfg.embedding_model,
+        embedding_provider=embedder.provider_name,
+        embedding_model=embedder.model_name,
+        embedding_dimension=embedder.dimension,
         default_namespace=cfg.default_namespace,
     )
-    embedder = embedding_service or EmbeddingService(model_name=cfg.embedding_model)
-    faiss_svc = faiss_service or FaissService(dimension=384)
+    faiss_svc = faiss_service or FaissService(
+        dimension=embedder.dimension,
+        embedding_provider=embedder.provider_name,
+        embedding_model=embedder.model_name,
+    )
     redis_svc = redis_service or RedisService(
         redis_url=cfg.redis_url,
         key_prefix=cfg.redis_key_prefix,
@@ -70,15 +76,13 @@ def create_app(
         gemini_service=gemini_svc,
         analytics_service=analytics_svc,
         search_top_k=cfg.faiss_search_top_k,
+        query_vector_cache_size=cfg.query_vector_cache_size,
     )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if warmup_embeddings:
             embedder.warmup()
-            if faiss_svc.dimension != embedder.dimension:
-                faiss_svc.dimension = embedder.dimension
-                faiss_svc.reset()
         try:
             rebuilt = cache_svc.initialize_from_redis()
             logger.info("Startup complete: rebuilt FAISS index with %d entries.", rebuilt)

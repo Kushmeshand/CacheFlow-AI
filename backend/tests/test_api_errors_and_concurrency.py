@@ -12,11 +12,12 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from app.config import Settings
 from app.main import create_app
 from app.services.analytics_service import AnalyticsService
+from app.services.embedding_service import EmbeddingService
 from app.services.exceptions import GeminiServiceError
 from app.services.faiss_service import FaissService
 from app.services.gemini_service import GeminiService
 from app.services.redis_service import RedisService
-from tests.conftest import DeterministicEmbeddingService, MockGeminiService
+from tests.conftest import DeterministicEmbeddingProvider, MockGeminiService
 
 
 class BrokenRedisClient:
@@ -62,8 +63,12 @@ def test_redis_connection_errors_handled_gracefully(test_settings: Settings) -> 
     broken_redis = RedisService(key_prefix="broken", client=BrokenRedisClient())  # type: ignore[arg-type]
     app = create_app(
         settings=test_settings,
-        embedding_service=DeterministicEmbeddingService(dimension=384),
-        faiss_service=FaissService(dimension=384),
+        embedding_service=EmbeddingService(provider=DeterministicEmbeddingProvider(dimension=768)),
+        faiss_service=FaissService(
+            dimension=768,
+            embedding_provider="deterministic",
+            embedding_model="deterministic-test-768",
+        ),
         redis_service=broken_redis,
         gemini_service=MockGeminiService(),
         analytics_service=AnalyticsService(),
@@ -206,7 +211,7 @@ def test_gemini_error_classification_redaction_and_retry() -> None:
 
 def test_gemini_503_retries_bounded_and_does_not_corrupt_cache(
     test_settings: Settings,
-    embedding_service: DeterministicEmbeddingService,
+    embedding_service: EmbeddingService,
     faiss_service: FaissService,
     redis_service: RedisService,
     analytics_service: AnalyticsService,

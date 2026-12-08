@@ -24,6 +24,7 @@ from app.schemas.cache import (
 from app.services.cache_service import CacheService
 from app.services.exceptions import (
     CacheEntryNotFoundError,
+    EmbeddingServiceError,
     GeminiServiceError,
     RedisServiceError,
 )
@@ -49,7 +50,9 @@ def health_check(
             redis_error=None if redis_ok else "Redis ping returned False.",
             faiss_index_size=faiss_size,
             default_model=settings.gemini_model,
+            embedding_provider=settings.embedding_provider,
             embedding_model=settings.embedding_model,
+            embedding_dimension=settings.embedding_dimension,
             timestamp=timestamp,
         )
         if not redis_ok:
@@ -67,7 +70,9 @@ def health_check(
             redis_error=str(exc),
             faiss_index_size=faiss_size,
             default_model=settings.gemini_model,
+            embedding_provider=settings.embedding_provider,
             embedding_model=settings.embedding_model,
+            embedding_dimension=settings.embedding_dimension,
             timestamp=timestamp,
         )
         return JSONResponse(
@@ -95,6 +100,11 @@ def execute_query(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"Redis cache backend unavailable: {exc}",
         ) from exc
+    except EmbeddingServiceError as exc:
+        raise HTTPException(
+            status_code=exc.http_status,
+            detail=f"Embedding generation failed [{exc.category}]: {exc}",
+        ) from exc
     except GeminiServiceError as exc:
         raise HTTPException(
             status_code=exc.http_status,
@@ -107,8 +117,10 @@ def execute_query(
         similarity_score=outcome.similarity_score,
         matched_query=outcome.matched_query,
         response_latency_ms=outcome.response_latency_ms,
+        cache_lookup_latency_ms=outcome.cache_lookup_latency_ms,
         llm_model=outcome.llm_model,
         estimated_tokens_saved=outcome.estimated_tokens_saved,
+        embedding_reused=outcome.embedding_reused,
         entry_id=outcome.entry_id,
         namespace=outcome.namespace,
         normalized_query=outcome.normalized_query,
@@ -134,8 +146,10 @@ def get_cache_stats(
         cache_misses=snapshot.cache_misses,
         cache_hit_rate=snapshot.cache_hit_rate,
         gemini_api_calls=snapshot.gemini_api_calls,
+        embedding_api_calls=snapshot.embedding_api_calls,
         avg_hit_latency_ms=snapshot.avg_hit_latency_ms,
         avg_miss_latency_ms=snapshot.avg_miss_latency_ms,
+        avg_cache_lookup_latency_ms=snapshot.avg_cache_lookup_latency_ms,
         current_cache_entries=redis_count,
         faiss_index_size=faiss_count,
         estimated_llm_calls_avoided=snapshot.estimated_llm_calls_avoided,
@@ -146,8 +160,10 @@ def get_cache_stats(
             "cache_misses",
             "cache_hit_rate",
             "gemini_api_calls",
+            "embedding_api_calls",
             "avg_hit_latency_ms",
             "avg_miss_latency_ms",
+            "avg_cache_lookup_latency_ms",
             "current_cache_entries",
             "faiss_index_size",
         ],
@@ -193,6 +209,7 @@ def list_cache_entries(
             namespace=entry.namespace,
             context=entry.context,
             context_hash=entry.context_hash,
+            embedding_provider=entry.embedding_provider,
             embedding_model=entry.embedding_model,
             embedding_dim=entry.embedding_dim,
             created_at=entry.created_at,
@@ -266,7 +283,9 @@ def get_cache_settings(
         similarity_threshold=runtime_settings.similarity_threshold,
         ttl_seconds=runtime_settings.ttl_seconds,
         default_model=runtime_settings.default_model,
+        embedding_provider=runtime_settings.embedding_provider,
         embedding_model=runtime_settings.embedding_model,
+        embedding_dimension=runtime_settings.embedding_dimension,
         default_namespace=runtime_settings.default_namespace,
     )
 
@@ -291,6 +310,8 @@ def update_cache_settings(
         similarity_threshold=threshold,
         ttl_seconds=ttl,
         default_model=runtime_settings.default_model,
+        embedding_provider=runtime_settings.embedding_provider,
         embedding_model=runtime_settings.embedding_model,
+        embedding_dimension=runtime_settings.embedding_dimension,
         default_namespace=runtime_settings.default_namespace,
     )
