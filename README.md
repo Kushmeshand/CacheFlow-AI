@@ -91,6 +91,13 @@ flowchart TD
 CacheFlow_AI/
 ├── .env.example
 ├── .gitignore
+├── .github/
+│   └── workflows/
+│       └── ci.yml
+├── benchmarks/
+│   ├── README.md
+│   ├── benchmark.py
+│   └── results.json
 ├── docker-compose.yml
 ├── README.md
 ├── backend/
@@ -129,6 +136,7 @@ CacheFlow_AI/
 │       ├── conftest.py
 │       ├── test_api_errors_and_concurrency.py
 │       ├── test_gemini_integration.py
+│       ├── test_real_services_integration.py
 │       └── test_semantic_cache.py
 └── frontend/
     ├── .env.example
@@ -161,16 +169,22 @@ CacheFlow_AI/
 
 ---
 
-## 6. Setup & Local Execution
+## 6. Windows, WSL / Docker Desktop & Local Setup
 
 ### Prerequisites
-- Python 3.11+
-- Docker & Docker Compose (for local Redis)
-- Google Gemini API key (for live `MISS` generation; not required for deterministic unit tests)
+- Windows 10/11 (or Linux/macOS)
+- **WSL 2 + Docker Desktop** (running with Linux containers enabled)
+- **Python 3.11+**
+- **Node.js 20+** and **npm**
+- **Google Gemini API key** (configured in root `.env`; not required for deterministic unit tests)
 
-### Environment Variables
+### 1. Environment Variables (PowerShell)
 
-Copy `.env.example` to `.env` at the repository root (or inside `backend/`):
+```powershell
+Copy-Item .env.example .env
+```
+
+Edit `.env` and set `GEMINI_API_KEY` (never commit `.env` to Git):
 
 ```env
 APP_NAME=CacheFlow AI
@@ -180,6 +194,7 @@ LOG_LEVEL=INFO
 GEMINI_API_KEY=your_gemini_api_key_here
 GEMINI_MODEL=gemini-3.5-flash-lite
 GEMINI_TIMEOUT_SECONDS=30
+GEMINI_MAX_RETRIES=2
 
 EMBEDDING_MODEL=all-MiniLM-L6-v2
 SIMILARITY_THRESHOLD=0.85
@@ -189,63 +204,37 @@ CACHE_TTL_SECONDS=3600
 REDIS_KEY_PREFIX=cacheflow
 ```
 
-### Start Redis with Docker Compose
+### 2. Start Redis with Docker Compose (PowerShell)
 
-```bash
+```powershell
 docker compose up -d redis
-```
-
-Verify Redis is healthy:
-
-```bash
 docker compose ps
+docker compose exec redis redis-cli ping
+# Expected output: PONG
 ```
 
-### Install Backend Dependencies
+### 3. Install & Run the FastAPI Backend (Terminal 1 — PowerShell)
 
-```bash
+```powershell
 python -m venv .venv
-# Windows PowerShell:
 .venv\Scripts\Activate.ps1
-# Linux/macOS:
-# source .venv/bin/activate
-
-pip install -r backend/requirements-dev.txt
-```
-
-### Run the FastAPI Backend (Terminal 1)
-
-```bash
+pip install -r backend\requirements-dev.txt
 cd backend
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 Interactive OpenAPI documentation is available at `http://localhost:8000/docs`.
 
----
+### 4. Frontend Environment & Startup (Terminal 2 — PowerShell)
 
-## 7. Frontend Dashboard Setup (React + Vite)
-
-### Prerequisites
-- Node.js 20+ and npm
-
-### Frontend Environment Variables
-
-Copy `frontend/.env.example` to `frontend/.env`:
-
-```env
-VITE_API_BASE_URL=http://localhost:8000
-```
-
-### Install & Run Frontend (Terminal 2)
-
-```bash
+```powershell
+Copy-Item frontend\.env.example frontend\.env
 cd frontend
 npm install
 npm run dev
 ```
 
-The dashboard will be available at `http://localhost:5173` and connects to the backend at `http://localhost:8000`.
+The dashboard is served at `http://localhost:5173` and communicates with `http://localhost:8000`.
 
 ### Frontend Pages
 - **Overview (`/`)**: Measured vs. estimated KPI cards, HIT vs. MISS distribution chart, HIT vs. MISS latency comparison, and backend connection status.
@@ -337,25 +326,25 @@ cd backend
 pytest -m "not integration"
 ```
 
-### Optional Real Gemini Integration Test
+### Optional Real-Service Integration Tests (Docker Redis + Gemini)
 
-Skipped automatically when `GEMINI_API_KEY` is unset or a placeholder:
+Skipped automatically when Redis or `GEMINI_API_KEY` is unavailable:
 
-```bash
+```powershell
 cd backend
-GEMINI_API_KEY=your_real_key pytest -m integration
+pytest -c pyproject.toml tests -m integration -v
 ```
 
 ### Linting & Formatting Check
 
-```bash
-cd backend
-ruff check app tests
+```powershell
+ruff check --config backend\pyproject.toml backend\app backend\tests benchmarks
+ruff format --check --config backend\pyproject.toml backend\app backend\tests benchmarks
 ```
 
 ### Frontend Tests, Lint & Production Build
 
-```bash
+```powershell
 cd frontend
 npm test
 npm run lint
@@ -364,9 +353,50 @@ npm run build
 
 ---
 
-## 9. Known Limitations
+## 9. Benchmarks
 
-- **Single-process in-memory FAISS & analytics**: FAISS vectors and analytics counters live in-memory per backend worker. Multi-worker deployments would require externalizing vector search (e.g., Redis Vector Search / Qdrant) and analytics counters into Redis.
-- **Cosine threshold sensitivity**: `all-MiniLM-L6-v2` produces embedding similarities that depend heavily on phrasing, length, and specificity. Short questions with different syntactic structure can sometimes score below `0.85`, so tuning `SIMILARITY_THRESHOLD` via `PUT /api/cache/settings` is recommended for domain workloads.
+See [benchmarks/README.md](file:///d:/CacheFlow_AI/benchmarks/README.md) and [benchmarks/benchmark.py](file:///d:/CacheFlow_AI/benchmarks/benchmark.py).
+
+### Methodology
+- **Hardware/OS:** Windows 10/11 AMD64 (12 CPUs), Python 3.11.9, Redis `7.4.12` (Docker), `all-MiniLM-L6-v2` (384-d CPU), `gemini-3.5-flash-lite`, `similarity_threshold = 0.85`.
+- **Warm-up:** 2 warm-up iterations excluded from timings.
+- **Sample count:** 20 samples per phase (`direct_gemini_without_cache`, `semantic_cache_miss`, `semantic_cache_hit` using paraphrased queries `"Answer in one concise sentence: Tell me what ... is"` against cached `"Answer in one concise sentence: What is ...?"`).
+
+```powershell
+.venv\Scripts\python.exe benchmarks\benchmark.py --samples 20 --warmup 2 --threshold 0.85
+```
+
+### Actual Measured Results ([results.json](file:///d:/CacheFlow_AI/benchmarks/results.json))
+
+| Path (n = 20) | Avg Latency (ms) | Median (ms) | P95 (ms) | Min (ms) | Max (ms) | Gemini Calls |
+|---|---:|---:|---:|---:|---:|---:|
+| **Direct Gemini (No Cache)** | 3897.283 | 3898.941 | 9742.730 | 549.668 | 12311.642 | 20 |
+| **Semantic Cache MISS** | 4334.083 | 3559.321 | 11649.721 | 864.310 | 12602.747 | 20 |
+| **Semantic Cache HIT** | 66.453 | 67.713 | 68.093 | 63.870 | 68.345 | 0 |
+
+**Stage Breakdown (Measured Averages):**
+- **MISS embedding (`all-MiniLM-L6-v2`):** `17.586 ms` | **FAISS search:** `3.481 ms` | **Gemini LLM/network:** `4266.432 ms` | **Redis + FAISS store:** `46.547 ms`
+- **HIT embedding (`all-MiniLM-L6-v2`):** `16.782 ms` | **FAISS search:** `3.455 ms` | **Redis lookup + hit update:** `46.198 ms`
+- **HIT cosine similarity:** min `0.930319`, avg `0.967797`, max `0.984250` (`cache_hit_rate_on_replay = 1.0`, `estimated_tokens_saved = 933` from recorded `usage_metadata`).
+
+---
+
+## 10. Deployment Readiness
+
+Before deploying CacheFlow AI beyond local development (not deployed in this stage):
+
+- **Backend hosting:** Containerized Python 3.11+ service ([backend/Dockerfile](file:///d:/CacheFlow_AI/backend/Dockerfile)) running `uvicorn app.main:app` with sufficient RAM (~1–2 GB) for PyTorch CPU + `all-MiniLM-L6-v2` + FAISS index. Keep to 1 worker while FAISS and analytics live in-process.
+- **Frontend hosting:** Static bundle built via `npm run build` (`frontend/dist/`) served by a CDN/static host (Vercel, Netlify, Nginx) with `VITE_API_BASE_URL` pointing to the HTTPS backend origin.
+- **Production Redis & persistence:** Managed Redis 7+ (or Redis with AOF persistence enabled, matching `--appendonly yes` in [docker-compose.yml](file:///d:/CacheFlow_AI/docker-compose.yml)) on a private network so cached entries survive restarts and rebuild FAISS on boot.
+- **Required environment variables & secrets:** Set `GEMINI_API_KEY`, `GEMINI_MODEL`, `REDIS_URL`, `SIMILARITY_THRESHOLD`, `CACHE_TTL_SECONDS`, and `CORS_ORIGINS` via the platform secret manager (never commit `.env` or expose `GEMINI_API_KEY` in frontend env vars).
+- **Health checks:** Configure platform liveness/readiness probes against `GET /health` (returns `200` when Redis is reachable, `503` when Redis is disconnected).
+
+---
+
+## 11. Known Limitations & Future Improvements
+
+- **Single-process in-memory FAISS & analytics**: FAISS vectors and analytics counters live in-memory per backend worker. Multi-worker deployments require externalizing vector search (e.g., Redis Vector Search / Qdrant) and analytics counters into Redis.
+- **Cosine threshold sensitivity**: `all-MiniLM-L6-v2` produces embedding similarities that depend on phrasing, length, and specificity (for example, `"What is machine learning?"` vs. `"Can you explain machine learning?"` measured `0.846826`, an honest miss at `0.85`). Tuning `SIMILARITY_THRESHOLD` via `PUT /api/cache/settings` is recommended per workload.
 - **Exact context matching**: `context` dictionaries require an exact canonical match (`context_hash`) to prevent leaking answers across incompatible contexts.
+- **No historical time-series endpoint**: `/api/cache/stats` reports aggregate counters only; adding Redis time-bucketed metrics would enable historical trend charts in the dashboard.
 - **Token savings estimation**: `estimated_tokens_saved` is reported only when the original Gemini response returned `usage_metadata.total_token_count`; otherwise it is `null`.

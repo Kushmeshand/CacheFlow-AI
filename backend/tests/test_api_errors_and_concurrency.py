@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
+import httpx
 from app.config import Settings
 from app.main import create_app
 from app.services.analytics_service import AnalyticsService
+from app.services.exceptions import GeminiServiceError
 from app.services.faiss_service import FaissService
+from app.services.gemini_service import GeminiService
 from app.services.redis_service import RedisService
 from fastapi.testclient import TestClient
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -124,3 +128,77 @@ def test_concurrent_requests_do_not_corrupt_cache_state(
     assert stats["cache_hits"] + stats["cache_misses"] == stats["total_queries"]
     assert stats["current_cache_entries"] == stats["faiss_index_size"]
     assert stats["current_cache_entries"] >= 1
+
+
+def test_gemini_error_classification_redaction_and_retry() -> None:
+    class FlakyRateLimitModels:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def generate_content(self, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                err = RuntimeError("429 RESOURCE_EXHAUSTED quota exceeded for key SECRET_KEY_123")
+                err.code = 429
+                err.status = "RESOURCE_EXHAUSTED"
+                raise err
+            return SimpleNamespace(text="Recovered after retry", usage_metadata=None)
+
+    flaky_client = SimpleNamespace(models=FlakyRateLimitModels())
+    svc = GeminiService(
+        api_key="SECRET_KEY_123",
+        default_model="gemini-3.5-flash-lite",
+        max_retries=1,
+        retry_backoff_seconds=0.0,
+        client=flaky_client,
+    )
+    res = svc.generate("hello")
+    assert res.text == "Recovered after retry"
+    assert flaky_client.models.calls == 2
+
+    # Authentication failure is not retried and redacts API key
+    class AuthFailModels:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def generate_content(self, **_kwargs):
+            self.calls += 1
+            err = RuntimeError("API key not valid: SECRET_KEY_123")
+            err.code = 401
+            err.status = "UNAUTHENTICATED"
+            raise err
+
+    auth_client = SimpleNamespace(models=AuthFailModels())
+    auth_svc = GeminiService(
+        api_key="SECRET_KEY_123",
+        max_retries=2,
+        retry_backoff_seconds=0.0,
+        client=auth_client,
+    )
+    try:
+        auth_svc.generate("hello")
+        raise AssertionError("Expected GeminiServiceError")
+    except GeminiServiceError as exc:
+        assert exc.category == "authentication"
+        assert "SECRET_KEY_123" not in str(exc)
+        assert "[REDACTED]" in str(exc)
+        assert auth_client.models.calls == 1
+
+    # Timeout failure maps to 504 timeout category
+    timeout_client = SimpleNamespace(
+        models=SimpleNamespace(
+            generate_content=lambda **_kwargs: (_ for _ in ()).throw(httpx.ReadTimeout("timed out"))
+        )
+    )
+    timeout_svc = GeminiService(
+        api_key="SECRET_KEY_123",
+        max_retries=0,
+        retry_backoff_seconds=0.0,
+        client=timeout_client,
+    )
+    try:
+        timeout_svc.generate("hello")
+        raise AssertionError("Expected GeminiServiceError")
+    except GeminiServiceError as exc:
+        assert exc.category == "timeout"
+        assert exc.http_status == 504

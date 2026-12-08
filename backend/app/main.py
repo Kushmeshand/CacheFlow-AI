@@ -58,6 +58,7 @@ def create_app(
         api_key=cfg.gemini_api_key,
         default_model=cfg.gemini_model,
         timeout_seconds=cfg.gemini_timeout_seconds,
+        max_retries=cfg.gemini_max_retries,
     )
     analytics_svc = analytics_service or AnalyticsService()
 

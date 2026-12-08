@@ -97,8 +97,8 @@ def execute_query(
         ) from exc
     except GeminiServiceError as exc:
         raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Gemini LLM generation failed: {exc}",
+            status_code=exc.http_status,
+            detail=f"Gemini LLM generation failed [{exc.category}]: {exc}",
         ) from exc
 
     return QueryResponse(

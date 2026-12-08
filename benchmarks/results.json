@@ -1,0 +1,135 @@
+{
+  "benchmark_timestamp_utc": "2026-12-08T14:14:18.817534+00:00",
+  "environment": {
+    "os": "Windows-10-10.0.26300-SP0",
+    "python_version": "3.11.9",
+    "machine": "AMD64",
+    "cpu_count": 12,
+    "embedding_model": "all-MiniLM-L6-v2",
+    "embedding_dimension": 384,
+    "gemini_model": "gemini-3.5-flash-lite",
+    "redis_version": "7.4.12",
+    "similarity_threshold": 0.85
+  },
+  "methodology": {
+    "warmup_iterations": 2,
+    "direct_samples": 20,
+    "miss_samples": 20,
+    "hit_samples_attempted": 20,
+    "pause_between_llm_calls_seconds": 0.25,
+    "notes": "Direct Gemini calls bypass caching entirely. MISS samples measure normalize + SentenceTransformer encoding + FAISS IndexFlatIP search + Gemini generation + Redis/FAISS write. HIT samples query paraphrased variants ('Tell me what ... is') against cached entries ('What is ...?')."
+  },
+  "direct_gemini_without_cache": {
+    "total_latency": {
+      "sample_count": 20,
+      "avg_ms": 3897.283,
+      "median_ms": 3898.941,
+      "p95_ms": 9742.73,
+      "p95_reliable": true,
+      "min_ms": 549.668,
+      "max_ms": 12311.642
+    },
+    "gemini_api_calls": 20
+  },
+  "semantic_cache_miss": {
+    "total_latency": {
+      "sample_count": 20,
+      "avg_ms": 4334.083,
+      "median_ms": 3559.321,
+      "p95_ms": 11649.721,
+      "p95_reliable": true,
+      "min_ms": 864.31,
+      "max_ms": 12602.747
+    },
+    "embedding_generation_latency": {
+      "sample_count": 20,
+      "avg_ms": 17.586,
+      "median_ms": 17.775,
+      "p95_ms": 18.951,
+      "p95_reliable": true,
+      "min_ms": 14.913,
+      "max_ms": 19.549
+    },
+    "faiss_lookup_latency": {
+      "sample_count": 20,
+      "avg_ms": 3.481,
+      "median_ms": 3.688,
+      "p95_ms": 4.131,
+      "p95_reliable": true,
+      "min_ms": 0.03,
+      "max_ms": 4.52
+    },
+    "gemini_network_and_llm_latency": {
+      "sample_count": 20,
+      "avg_ms": 4266.432,
+      "median_ms": 3489.83,
+      "p95_ms": 11579.397,
+      "p95_reliable": true,
+      "min_ms": 795.385,
+      "max_ms": 12534.354
+    },
+    "redis_and_faiss_store_latency": {
+      "sample_count": 20,
+      "avg_ms": 46.547,
+      "median_ms": 46.9,
+      "p95_ms": 48.136,
+      "p95_reliable": true,
+      "min_ms": 43.581,
+      "max_ms": 48.197
+    },
+    "gemini_api_calls": 20
+  },
+  "semantic_cache_hit": {
+    "total_latency": {
+      "sample_count": 20,
+      "avg_ms": 66.453,
+      "median_ms": 67.713,
+      "p95_ms": 68.093,
+      "p95_reliable": true,
+      "min_ms": 63.87,
+      "max_ms": 68.345
+    },
+    "embedding_generation_latency": {
+      "sample_count": 20,
+      "avg_ms": 16.782,
+      "median_ms": 16.802,
+      "p95_ms": 17.631,
+      "p95_reliable": true,
+      "min_ms": 14.72,
+      "max_ms": 17.939
+    },
+    "faiss_lookup_latency": {
+      "sample_count": 20,
+      "avg_ms": 3.455,
+      "median_ms": 3.454,
+      "p95_ms": 3.717,
+      "p95_reliable": true,
+      "min_ms": 3.13,
+      "max_ms": 4.198
+    },
+    "redis_lookup_latency": {
+      "sample_count": 20,
+      "avg_ms": 46.198,
+      "median_ms": 46.749,
+      "p95_ms": 47.844,
+      "p95_reliable": true,
+      "min_ms": 44.004,
+      "max_ms": 47.967
+    },
+    "matched_similarity_scores": {
+      "min": 0.930319,
+      "avg": 0.967797,
+      "max": 0.98425
+    },
+    "gemini_api_calls": 0,
+    "unexpected_misses": 0
+  },
+  "cache_summary": {
+    "total_cache_pipeline_queries": 40,
+    "cache_hits": 20,
+    "cache_misses": 20,
+    "cache_hit_rate_on_replay": 1.0,
+    "overall_cache_hit_rate": 0.5,
+    "estimated_tokens_saved": 933
+  }
+}
