@@ -1,0 +1,28 @@
+"""Optional integration test for real Google Gemini API connectivity.
+
+Skipped automatically when GEMINI_API_KEY is missing or left as a placeholder.
+"""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+from app.services.gemini_service import GeminiService
+
+_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+_HAS_REAL_KEY = bool(_API_KEY) and _API_KEY.lower() not in {
+    "your_gemini_api_key_here",
+    "changeme",
+    "replace_me",
+}
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _HAS_REAL_KEY, reason="GEMINI_API_KEY is not configured.")
+def test_real_gemini_connectivity() -> None:
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    service = GeminiService(api_key=_API_KEY, default_model=model, timeout_seconds=30.0)
+    result = service.generate("Reply with exactly the word: PONG")
+    assert result.text
+    assert result.model_id == model

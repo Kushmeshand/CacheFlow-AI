@@ -1,0 +1,103 @@
+"""FastAPI application factory and lifecycle management for CacheFlow AI."""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.api.routes import router
+from app.config import RuntimeCacheSettings, Settings, get_settings
+from app.services.analytics_service import AnalyticsService
+from app.services.cache_service import CacheService
+from app.services.embedding_service import EmbeddingService
+from app.services.exceptions import RedisServiceError
+from app.services.faiss_service import FaissService
+from app.services.gemini_service import GeminiService
+from app.services.redis_service import RedisService
+
+logger = logging.getLogger(__name__)
+
+
+def _configure_logging(log_level: str) -> None:
+    logging.basicConfig(
+        level=getattr(logging, log_level.upper(), logging.INFO),
+        format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+    )
+
+
+def create_app(
+    settings: Settings | None = None,
+    embedding_service: EmbeddingService | None = None,
+    faiss_service: FaissService | None = None,
+    redis_service: RedisService | None = None,
+    gemini_service: GeminiService | None = None,
+    analytics_service: AnalyticsService | None = None,
+    warmup_embeddings: bool = True,
+) -> FastAPI:
+    """Build and configure the CacheFlow AI FastAPI application."""
+    cfg = settings or get_settings()
+    _configure_logging(cfg.log_level)
+
+    runtime_settings = RuntimeCacheSettings(
+        similarity_threshold=cfg.similarity_threshold,
+        ttl_seconds=cfg.cache_ttl_seconds,
+        default_model=cfg.gemini_model,
+        embedding_model=cfg.embedding_model,
+        default_namespace=cfg.default_namespace,
+    )
+    embedder = embedding_service or EmbeddingService(model_name=cfg.embedding_model)
+    faiss_svc = faiss_service or FaissService(dimension=384)
+    redis_svc = redis_service or RedisService(
+        redis_url=cfg.redis_url,
+        key_prefix=cfg.redis_key_prefix,
+    )
+    gemini_svc = gemini_service or GeminiService(
+        api_key=cfg.gemini_api_key,
+        default_model=cfg.gemini_model,
+        timeout_seconds=cfg.gemini_timeout_seconds,
+    )
+    analytics_svc = analytics_service or AnalyticsService()
+
+    cache_svc = CacheService(
+        runtime_settings=runtime_settings,
+        embedding_service=embedder,
+        faiss_service=faiss_svc,
+        redis_service=redis_svc,
+        gemini_service=gemini_svc,
+        analytics_service=analytics_svc,
+        search_top_k=cfg.faiss_search_top_k,
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if warmup_embeddings:
+            embedder.warmup()
+            if faiss_svc.dimension != embedder.dimension:
+                faiss_svc.dimension = embedder.dimension
+                faiss_svc.reset()
+        try:
+            rebuilt = cache_svc.initialize_from_redis()
+            logger.info("Startup complete: rebuilt FAISS index with %d entries.", rebuilt)
+        except RedisServiceError as exc:
+            logger.warning(
+                "Could not rebuild FAISS index from Redis on startup: %s",
+                exc,
+            )
+        yield
+
+    app = FastAPI(
+        title=cfg.app_name,
+        version=cfg.app_version,
+        description="Production-minded semantic caching backend for LLM applications.",
+        lifespan=lifespan,
+    )
+    app.state.settings = cfg
+    app.state.runtime_settings = runtime_settings
+    app.state.cache_service = cache_svc
+    app.include_router(router)
+    return app
+
+
+app = create_app()
